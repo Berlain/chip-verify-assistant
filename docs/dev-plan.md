@@ -15,7 +15,7 @@
 | C1 | 已完成 | 仓库样例日志可解析入库，针对该失败再打包能召回带路径和行号的日志条目。说明见 [log-ingest.md](log-ingest.md)。真实 Synopsys/Verdi 导出格式仍待 C2 校准。 |
 | B1 | 已完成 | 默认 32K / 20K 预算未抬。任务 1 的 ToO 超时专节、host/target stretch vseq 和具名 testplan，以及任务 3 的 `host_mode_halt_on_nak`，已进入 20K 包。仍缺条目挂在 [pack-recall.md](pack-recall.md)，不靠抬预算或硬塞进不相关的包来补。 |
 | B2 | 已完成 | `stretch` / `stretching` 可互相命中；NACK 规格结论（ToO `:88-110`）打包可召回。 |
-| B3 | 已完成（合成样例 + 本地私有导出校准） | 编码探测、目录页降权、源 HTML 标题区间引用已达到目标。已用一份本地私有 HTML 导出做过真实页面校准，说明见 [html-ingest.md](html-ingest.md)。导出和索引留在仓库外，未改 I2C 索引和默认预算。 |
+| B3 | 已完成（合成样例 + 本地私有导出校准） | 编码探测、目录页降权、源 HTML 标题区间引用已达到目标。已用一份本地私有 HTML 导出做过真实页面校准，随后又对一份更大的同风格离线导出做过规模测量：朴素拼接 token 超过 64K。这只是助手侧本地校准，不能替代研发网上的正式 4.2。说明见 [html-ingest.md](html-ingest.md)。导出和索引留在仓库外，未改 I2C 索引和默认预算。 |
 | 一期联网评测 | 已完成 | DashScope 上 OpenTitan I2C 三题已通过。这是评测，不能替代离线 4.1 / 4.2 验收。 |
 
 ## 接下来的优先级

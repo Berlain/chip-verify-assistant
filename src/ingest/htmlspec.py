@@ -156,9 +156,14 @@ def read_html_text(path: Path) -> tuple[str, str]:
 
 
 def _line_at(text: str, offset: int) -> int:
+    """1-based source line of offset.
+
+    ``str.splitlines()`` drops a trailing newline, so a tag that starts a
+    line would otherwise be reported one line early.
+    """
     if offset <= 0:
         return 1
-    return len(text[:offset].splitlines()) or 1
+    return text[:offset].count("\n") + 1
 
 
 def _line_count(text: str) -> int:
@@ -176,7 +181,26 @@ def _norm_title(s: str) -> str:
 
 def _titles_match(a: str, b: str) -> bool:
     na, nb = _norm_title(a), _norm_title(b)
-    return bool(na) and bool(nb) and (na == nb or na in nb or nb in na)
+    if not na or not nb:
+        return False
+    if na == nb or na in nb or nb in na:
+        return True
+    # Soup get_text(" ") may insert spaces around inline spans that
+    # raw tag-stripping does not; compare compact forms too.
+    ca, cb = re.sub(r"\s+", "", na), re.sub(r"\s+", "", nb)
+    return bool(ca) and bool(cb) and (ca == cb or ca in cb or cb in ca)
+
+
+def _image_label(tag) -> str:
+    """Visible stand-in for an <img>: alt/title, else the source basename."""
+    if tag is None or getattr(tag, "attrs", None) is None:
+        return ""
+    alt = (tag.get("alt") or tag.get("title") or "").strip()
+    if alt:
+        return alt
+    src = (tag.get("src") or "").strip().split("?", 1)[0].rstrip("/")
+    name = src.split("/")[-1] if src else ""
+    return f"[image: {name}]" if name else ""
 
 
 def _make_soup(html: str):
@@ -296,9 +320,9 @@ def _visible_text(node) -> str:
             if child.name == "br":
                 parts.append("\n")
             elif child.name == "img":
-                alt = (child.get("alt") or child.get("title") or "").strip()
-                if alt:
-                    parts.append(alt)
+                label = _image_label(child)
+                if label:
+                    parts.append(label)
             elif child.name == "table":
                 parts.append("\n" + _table_text(child) + "\n")
             elif child.name in {
@@ -380,7 +404,8 @@ def _heading_spans(html: str, titles_and_levels: list[tuple[int, str]]) -> list[
         for m in _HEADING_TAG_RE.finditer(html, from_pos):
             if int(m.group(1)) != level:
                 continue
-            inner = unescape(re.sub(r"<[^>]+>", "", m.group(2)))
+            # Replace tags with spaces so inline <span> text matches soup.
+            inner = unescape(re.sub(r"<[^>]+>", " ", m.group(2)))
             inner = re.sub(r"\s+", " ", inner).strip()
             if _titles_match(inner, title):
                 found = (m.start(), _line_at(html, m.start()), m.end())
@@ -644,7 +669,18 @@ def chunk_html(path: Path, rel_path: str, source_type: str = "spec") -> list[Chu
         if not body:
             continue
         chunks.append(emit(title, start, end, body, line_map, "article", idx))
-    return chunks
+    if chunks:
+        return chunks
+    # Title-only topic pages (empty body, or figure-only sections that
+    # still collapsed) should remain in the index and be searchable.
+    title = _page_title(soup, path.stem)
+    start, end, line_map = 1, nlines, "source"
+    if spans and spans[0][1]:
+        start = spans[0][1]
+        end = nlines
+        line_map = "source"
+    body = title
+    return [emit(title, start, end, body, line_map, "article", 0)]
 
 
 def _body_from_heading_siblings(heading, title: str) -> str:

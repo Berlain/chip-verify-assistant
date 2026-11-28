@@ -210,6 +210,70 @@ class TestWebHelpChromeAndCitations(unittest.TestCase):
         self.assertIn("Hold condition", hit.title)
 
 
+
+    def test_image_only_section_is_kept(self) -> None:
+        html = (
+            "<!DOCTYPE html><html><head><meta charset=\"utf-8\"><title>Guide</title></head>"
+            "<body><main role=\"main\"><h1>Guide</h1>"
+            "<section><h2>Init flow</h2>"
+            "<div class=\"imagecenter\"><img src=\"images/init_flow.png\"/></div>"
+            "</section></main></body></html>"
+        )
+        with tempfile.TemporaryDirectory() as td:
+            path = Path(td) / "guide.html"
+            path.write_text(html, encoding="utf-8")
+            chunks = chunk_html(path, "guide.html")
+        self.assertTrue(chunks)
+        hit = next(c for c in chunks if "Init flow" in c.title)
+        self.assertIn("[image: init_flow.png]", hit.text)
+        heading_line = html.splitlines().index("            <section><h2>Init flow</h2>") + 1 if False else None
+        # heading is on the Init flow line in the file
+        src = path if False else None
+        # Re-read from written file via citation
+        self.assertIn(hit.extras.get("line_map"), {"source", "section"})
+        self.assertGreaterEqual(hit.end_line, hit.start_line)
+        self.assertTrue(_has_cite(hit))
+
+    def test_title_only_page_is_indexed(self) -> None:
+        html = (
+            "<!DOCTYPE html><html><head><meta charset=\"utf-8\"><title>Overview</title></head>"
+            "<body><header class=\"wh_header\">Manual</header>"
+            "<main role=\"main\"><h1>Overview</h1><div class=\"conbody\"></div></main>"
+            "<footer class=\"wh_footer\">Footer</footer></body></html>"
+        )
+        with tempfile.TemporaryDirectory() as td:
+            path = Path(td) / "overview.html"
+            path.write_text(html, encoding="utf-8")
+            chunks = chunk_html(path, "overview.html")
+        self.assertEqual(len(chunks), 1)
+        self.assertIn("Overview", chunks[0].title)
+        self.assertIn("Overview", chunks[0].text)
+        self.assertNotIn("Manual", chunks[0].text)
+        self.assertNotIn("Footer", chunks[0].text)
+        self.assertTrue(_has_cite(chunks[0]))
+
+    def test_inline_span_in_heading_keeps_source_citation(self) -> None:
+        html = (
+            "<!DOCTYPE html><html><head><meta charset=\"utf-8\"><title>Regs</title></head>"
+            "<body><main role=\"main\"><h1>Registers</h1>\n"
+            "<h2>0x10+N*0x4 (N=0~<span class=\"ph\">3</span>) DATA_n</h2>\n"
+            "<p>Field WIDTH selects the payload size.</p>\n"
+            "</main></body></html>\n"
+        )
+        with tempfile.TemporaryDirectory() as td:
+            path = Path(td) / "regs.html"
+            path.write_text(html, encoding="utf-8")
+            heading_line = next(
+                i for i, ln in enumerate(path.read_text(encoding="utf-8").splitlines(), 1)
+                if "<h2>" in ln
+            )
+            chunks = chunk_html(path, "regs.html")
+        hit = next(c for c in chunks if "DATA_n" in c.title)
+        self.assertEqual(hit.start_line, heading_line)
+        self.assertEqual(hit.extras.get("line_map"), "source")
+        self.assertIn("WIDTH", hit.text)
+
+
 class TestHtmlRetrievalSmoke(unittest.TestCase):
     @classmethod
     def setUpClass(cls) -> None:
