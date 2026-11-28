@@ -23,6 +23,8 @@ PYTHONPATH=src python3 -m ingest.cli data/opentitan/hw/ip/i2c \
 
 验收语料使用 [OpenTitan](https://github.com/lowRISC/opentitan) 的 I2C IP（文档、RTL、DV 在一起）。请自行克隆到 `data/opentitan/`，该目录不会进入本仓库。
 
+本地 HTML / HTM 规格目录的编码探测、目录页处理和行号约定见 [docs/html-ingest.md](docs/html-ingest.md)。仓库合成样例在 `data/samples/html/`；导入时请写到单独的索引文件，不要覆盖 `data/index/i2c_chunks.jsonl`。
+
 ## 按预算打包检索
 
 默认输入预算 32K tokens，按约 20K 检索材料 / 6K 验证记忆 / 6K 系统与任务说明划分。`--budget 64000` 会按同一比例放大三个桶（也可用 `--retrieved-budget` 等单独覆盖）。另有 8K 留给模型输出，打包器不会占用。不会去填满模型官方的 256K 窗口。
