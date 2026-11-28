@@ -1,0 +1,70 @@
+CITE: module i2c_core (5) (rtl/i2c_core.sv:318-384)
+TYPE: rtl
+----------------------------------------------------------------------
+assign i2c_fifo_tx_thresh  = reg2hw.target_fifo_config.tx_thresh.q;
+  assign i2c_fifo_acq_thresh = reg2hw.target_fifo_config.acq_thresh.q;
+
+  // FMT FIFO level below programmed threshold?
+  assign fmt_lt_threshold = (MaxFifoDepthW'(fmt_fifo_depth) < i2c_fifo_fmt_thresh);
+  // Rx FIFO level above programmed threshold?
+  assign rx_gt_threshold  = (MaxFifoDepthW'(rx_fifo_depth)  > i2c_fifo_rx_thresh);
+  // Tx FIFO level below programmed threshold?
+  assign tx_lt_threshold  = (MaxFifoDepthW'(tx_fifo_depth)  < i2c_fifo_tx_thresh);
+  // ACQ FIFO level above programmed threshold?
+  assign acq_gt_threshold = (MaxFifoDepthW'(acq_fifo_depth) > i2c_fifo_acq_thresh);
+
+  assign lsio_trigger_o    = rx_gt_threshold;
+  assign event_rx_overflow = rx_fifo_wvalid & ~rx_fifo_wready;
+  assign event_acq_stretch = acq_fifo_full || target_ack_ctrl_stretching;
+
+  // The fifo write enable is controlled by fbyte, start, stop, read, rcont,
+  // and nakok field qe bits.
+  // When all qe bits are asserted, fdata is injected into the fifo.
+  assign fmt_fifo_wvalid     = reg2hw.fdata.fbyte.qe &
+                               reg2hw.fdata.start.qe &
+                               reg2hw.fdata.stop.qe  &
+                               reg2hw.fdata.readb.qe  &
+                               reg2hw.fdata.rcont.qe &
+                               reg2hw.fdata.nakok.qe;
+  assign fmt_fifo_wdata[7:0] = reg2hw.fdata.fbyte.q;
+  assign fmt_fifo_wdata[8]   = reg2hw.fdata.start.q;
+  assign fmt_fifo_wdata[9]   = reg2hw.fdata.stop.q;
+  assign fmt_fifo_wdata[10]  = reg2hw.fdata.readb.q;
+  assign fmt_fifo_wdata[11]  = reg2hw.fdata.rcont.q;
+  assign fmt_fifo_wdata[12]  = reg2hw.fdata.nakok.q;
+
+  assign fmt_byte               = fmt_fifo_rvalid ? fmt_fifo_rdata[7:0] : '0;
+  assign fmt_flag_start_before  = fmt_fifo_rvalid ? fmt_fifo_rdata[8] : '0;
+  assign fmt_flag_stop_after    = fmt_fifo_rvalid ? fmt_fifo_rdata[9] : '0;
+  assign fmt_flag_read_bytes    = fmt_fifo_rvalid ? fmt_fifo_rdata[10] : '0;
+  assign fmt_flag_read_continue = fmt_fifo_rvalid ? fmt_fifo_rdata[11] : '0;
+  assign fmt_flag_nak_ok        = fmt_fifo_rvalid ? fmt_fifo_rdata[12] : '0;
+
+  // Operating this HWIP as a controller-transmitter, the addressed Target device
+  // may NACK our bytes. In Byte-Formatted Programming Mode, each FDATA format indicator
+  // can set the 'NAKOK' bit to ignore the Target's NACK and proceed to the next item in
+  // the FMTFIFO. If 'NAKOK' is not set, the 'controller_halt' interrupt is asserted, and the FSM
+  // halts until software intervenes. In addition, the 'controller_events.nack' status bit is set.
+  // To acknowledge the 'NACK', software should clear the status bit by writing 1 to it in the
+  // CONTROLLER_EVENTS register.
+  assign unhandled_unexp_nak = reg2hw.controller_events.nack.q;
+
+  assign unused_rx_thr_qe  = reg2hw.host_fifo_config.rx_thresh.qe;
+  assign unused_fmt_thr_qe = reg2hw.host_fifo_config.fmt_thresh.qe;
+  assign unused_tx_thr_qe  = reg2hw.target_fifo_config.tx_thresh.qe;
+  assign unused_acq_thr_qe = reg2hw.target_fifo_config.acq_thresh.qe;
+  assign unused_rx_fifo_rdata_q = reg2hw.rdata.q;
+  assign unused_acq_fifo_adata_q = reg2hw.acqdata.abyte.q;
+  assign unused_acq_fifo_signal_q = reg2hw.acqdata.signal.q;
+  assign unused_alert_test_qe = reg2hw.alert_test.qe;
+  assign unused_alert_test_q = reg2hw.alert_test.q;
+
+  i2c_fifos u_fifos (
+    .clk_i,
+    .rst_ni,
+    .ram_cfg_i,
+    .ram_cfg_o,
+
+    .fmt_fifo_clr_i   (i2c_fifo_fmtrst),
+    .fmt_fifo_depth_o (fmt_fifo_depth),
+    .fmt_fifo_wvalid_i(fmt_fifo_wvalid),

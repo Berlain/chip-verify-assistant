@@ -1,0 +1,59 @@
+citation: Controller FSM detects target stretch on scl_i (cio_scl_i) (rtl/i2c_controller_fsm.sv:171-181)
+memory_type: conclusion
+title: Controller FSM detects target stretch on scl_i (cio_scl_i)
+
+The controller FSM does not see cio_scl_i by that name: i2c.sv ties cio_scl_i to i2c_controller_fsm.scl_i. Stretch is detected only after the host releases SCL and a minimum round-trip delay (output flop + t_r + 2-cycle synchronizer) has elapsed; if scl_i is still low, the target is stretching. thigh must be >= 4 so stretches are not missed. This is a sample fixture.
+
+citation: VCS compile log: i2c / i2c_controller_fsm (data/memory/samples/compile/vcs_compile_i2c.log:1-7)
+memory_type: tool_result
+title: VCS compile log: i2c / i2c_controller_fsm
+
+SAMPLE FIXTURE — fictional VCS compile log for verif-assistant memory tests. Not a real run.
+Chronologic VCS compiler
+Compiling module i2c_controller_fsm (rtl/i2c_controller_fsm.sv)
+Compiling module i2c (rtl/i2c.sv)
+Note: cio_scl_i is connected to i2c_controller_fsm.scl_i
+CPU time: 4.2 seconds
+Compile successful. 0 errors, 1 warning.
+
+citation: Verdi text export: stretch timeout, cio_scl_i held low (data/memory/samples/verdi/i2c_stretch_timeout.failure.txt:1-6)
+memory_type: failing_case
+title: Verdi text export: stretch timeout, cio_scl_i held low
+
+SAMPLE FIXTURE — Verdi-exported text failure note (not a waveform / FSDB / VPD).
+Failure: i2c_target_stretch_timeout
+Time: 850000 ns
+Related signals: cio_scl_i=0, cio_scl_o=0, stretch_timeout=1, acq_fifo_full=1, stretch_predict_cnt_expired=1
+Message: Target held SCL low past TIMEOUT_CTRL.VAL. Controller FSM still sampled scl_i (cio_scl_i) low after the stretch-detect delay (1 output flop + t_r + input synchronizer).
+Source window: rtl/i2c_controller_fsm.sv clock-stretch detect, approximately lines 160-181.
+
+citation: Target stretches SCL in three documented cases (doc/theory_of_operation.md:185-191)
+memory_type: conclusion
+title: Target stretches SCL in three documented cases
+
+Confirmed from the I2C Theory of Operation: a target pauses a transaction by holding SCL low. This design stretches the clock in three cases — after the address is received but before the ACQ FIFO push; before the (N)ACK bit completes during a write; and after the controller-transmitter ACK during a read. Software is notified via acq_stretch or tx_stretch. This is a sample fixture.
+
+citation: VCS sim log: i2c_target_stretch_timeout (UVM_ERROR) (data/memory/samples/sim/i2c_target_stretch_timeout.log:1-10)
+memory_type: tool_result
+title: VCS sim log: i2c_target_stretch_timeout (UVM_ERROR)
+
+SAMPLE FIXTURE — fictional VCS/UVM sim log for verif-assistant memory tests. Not a real run.
+Chronologic VCS simulator copyright (c) Synopsys Inc.
+Command: simv +UVM_TESTNAME=i2c_target_stretch_timeout
+UVM_INFO @ 1000: reporter [RNTST] Running test i2c_target_stretch_timeout...
+UVM_INFO @ 250000: uvm_test_top.env.scoreboard [STRETCH] target holding SCL low (cio_scl_i observed 0) after ACQ FIFO full
+UVM_ERROR @ 850000: uvm_test_top.env.scoreboard [STRETCH_TIMEOUT] TIMEOUT_CTRL expired: stretch_timeout interrupt fired, cio_scl_i still 0
+UVM_ERROR @ 850200: uvm_test_top.env.virtual_sequencer [NACK] unexpected NACK after stretch timeout on write data byte; expected ACK once software popped ACQ FIFO
+UVM_INFO @ 850400: uvm_test_top.env [STOP] bus released after NACK, test ending
+Test i2c_target_stretch_timeout FAILED
+UVM_ERROR :    2
+
+citation: i2c_target_stretch_timeout: stretch timeout then unexpected NACK (data/memory/samples/sim/i2c_target_stretch_timeout.log:6-10)
+memory_type: failing_case
+title: i2c_target_stretch_timeout: stretch timeout then unexpected NACK
+
+UVM_ERROR @ 850000: uvm_test_top.env.scoreboard [STRETCH_TIMEOUT] TIMEOUT_CTRL expired: stretch_timeout interrupt fired, cio_scl_i still 0
+UVM_ERROR @ 850200: uvm_test_top.env.virtual_sequencer [NACK] unexpected NACK after stretch timeout on write data byte; expected ACK once software popped ACQ FIFO
+UVM_INFO @ 850400: uvm_test_top.env [STOP] bus released after NACK, test ending
+Test i2c_target_stretch_timeout FAILED
+UVM_ERROR :    2

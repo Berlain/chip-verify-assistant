@@ -1,0 +1,10 @@
+SAMPLE FIXTURE — fictional VCS/UVM sim log for verif-assistant memory tests. Not a real run.
+Chronologic VCS simulator copyright (c) Synopsys Inc.
+Command: simv +UVM_TESTNAME=i2c_target_stretch_timeout
+UVM_INFO @ 1000: reporter [RNTST] Running test i2c_target_stretch_timeout...
+UVM_INFO @ 250000: uvm_test_top.env.scoreboard [STRETCH] target holding SCL low (cio_scl_i observed 0) after ACQ FIFO full
+UVM_ERROR @ 850000: uvm_test_top.env.scoreboard [STRETCH_TIMEOUT] TIMEOUT_CTRL expired: stretch_timeout interrupt fired, cio_scl_i still 0
+UVM_ERROR @ 850200: uvm_test_top.env.virtual_sequencer [NACK] unexpected NACK after stretch timeout on write data byte; expected ACK once software popped ACQ FIFO
+UVM_INFO @ 850400: uvm_test_top.env [STOP] bus released after NACK, test ending
+Test i2c_target_stretch_timeout FAILED
+UVM_ERROR :    2

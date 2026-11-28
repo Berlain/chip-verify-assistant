@@ -1,0 +1,26 @@
+CITE: Theory of Operation > Functional Description > Controller Module > Controller NACK Handling (doc/theory_of_operation.md:88-110)
+TYPE: spec
+----------------------------------------------------------------------
+#### Controller NACK Handling
+
+If the Controller Module transmits a byte and the 9th bit is a NACK from the Target/Bus, the `controller_halt` interrupt is usually asserted (modulo the effect of [`FDATA.NAKOK`](registers.md#fdata)).
+If the `controller_halt` interrupt is asserted, the Controller FSM will halt until the interrupt condition has been cleared in the [`CONTROLLER_EVENTS.NACK`](registers.md#controller_events) register.
+Software will likely want to do one of two things in handling this irq:
+1. End the current transaction by setting [`CTRL.ENABLEHOST`](registers.md#ctrl) to `1'b0`, and clear the FIFOs to be ready to begin a new transaction.
+2. Clear the FIFOs, then begin a new transfer without ending the transaction by adding new FDATA indicators to the FMTFIFO.
+   In this case, the first entry written to the FMTFIFO should have [`FDATA.START`](registers.md#fdata) set to `1'b1` to create a repeated start condition.
+
+Software should then clear the [`CONTROLLER_EVENTS.NACK`](registers.md#controller_events) to proceed with the next operation.
+The `controller_halt` interrupt is a CIP status type, so it doesn't clear by writing to the [`INTR_STATE.CONTROLLER_HALT`](registers.md#intr_state) bit.
+Instead, the `CONTROLLER_EVENTS` CSR tracks the contributing events, and all must be cleared for the interrupt to de-assert.
+
+The Halt-on-NACK behaviour may be problematic if SW is not responsive, so there is a timeout mechanism that can automatically end the transaction by creating a STOP condition and returning to halt in an idle state.
+This is configured using the [`HOST_NACK_HANDLER_TIMEOUT`](registers.md#host_nack_handler_timeout) CSR, which allows software to configure the delay before hardware will terminate the transaction.
+When the timeout occurs, the [`CONTROLLER_EVENTS.UNHANDLED_NACK_TIMEOUT`] bit will set, and this condition will also cause the `controller_halt` interrupt to assert (or remain asserted).
+Like the original NACK event, the timeout bit will cause the Controller Module to remain halted until it is cleared.
+To continue with a new transaction, software should ensure that the `controller_halt` interrupt has been handled, with all contributing event bits cleared.
+
+When the FSM first halts due to an unexpected NACK, there is still an ongoing transaction.
+The Controller Module stops immediately following the (N)ACK bit's hold time after the SCL falling edge, and SCL remains asserted low.
+If a NACK handling timeout occurs or [`CTRL.ENABLEHOST`] is cleared, then the FSM will halt again after the STOP condition is sent.
+The STOP condition terminates the transaction, leaving the FSM halted in the "bus idle" state, with SDA and SCL released.

@@ -1,0 +1,57 @@
+CITE: i2c_testplan (9) (data/i2c_testplan.hjson:620-673)
+TYPE: spec
+----------------------------------------------------------------------
+- Upon halting in response to observing a NACK, the CONTROLLER_EVENTS.NACK bit is set,
+                and the 'controller_halt' interrupt is asserted.
+              - Software clearing (W1C) the CONTROLLER_EVENTS CSR also deasserts the 'controller_halt'
+                interrupt, and allows the FSM to continue the transfer.
+              - Upon continuation, the next entry from the FMTFIFO is popped.
+              - If the HOST_NACK_HANDLER_TIMEOUT is enabled and expires while awaiting 'controller_halt' to
+                be handled by software, hardware will automatically end the transaction, sending a Stop
+                condition and transitioning the bus to Idle.
+                - If the transaction ends due to this timeout, the CONTROLLER_EVENTS.UNHANDLED_NACK_TIMEOUT
+                  bit is set to alert software.
+
+            Stimulus
+              - Configure DUT/Agent to Host/Target mode respectively.
+              - Stimulate transactions, and randomly allow the Target to NACK.
+              - Randomize the HOST_NACK_HANDLER_TIMEOUT / 'controller_halt' handler latency, to allow
+                the timeout behaviour to trigger.
+              - Software should randomly disable the HOST_NACK_HANDLER_TIMEOUT mid-stretch, to disable
+                the automatic stop generation.
+
+            Checking:
+              - Data validity continues to match expectation when software uses the 'controller_halt'
+                interrupt to change up the dataflow.
+              - During halt, the bus should have SCL asserted, SDA released.
+              - If the 'controller_halt' interrupt is unhandled, after the HOST_NACK_HANDLER_TIMEOUT delay
+                the Controller FSM should be observed returning to Idle, and a Stop condition should have
+                been generated to end the active transaction.
+              - Check that the CONTROLLER_EVENTS.UNHANDLED_NACK_TIMEOUT bit is set when the timeout is
+                reached.
+            '''
+      stage: V2
+      tests: ["i2c_host_may_nack"]
+    }
+    {
+      name: target_mode_n_byte_ack_control
+      desc: '''
+            Test the (Target-Mode) N-Byte ACK control mode
+            When this mode is enabled, we should expect:
+            - So long as there is space in the ACQ_FIFO, write data bytes will be ACK'd if the
+              auto-decremeting ACK Counter (TARGET_ACK_CTRL.NBYTES) contains a positive value.
+            - If the Auto ACK Counter is zero, the clock is stretched up to the timeout configured in
+              TARGET_TIMEOUT_CTRL, if the timeout is enabled. If the timeout is reached (or is configured
+              to zero), the pending write byte is NACK'd immediately.
+            - While stretching, writes that set TARGET_ACK_CTRL.NACK cause the pending write byte to
+              be NACK'd immediately.
+            - While stretching, the pending write byte is visible in ACQ_FIFO_NEXT_DATA.
+            - While stretching, writing a positive integer to the Auto ACK Counter causes the transfer
+              to continue, ACK'ing the pending data byte.
+
+            Stimulus
+            - Configure DUT/Agent to Target/Controller mode respectively, enable ACK control mode by
+              setting CTRL.ACK_CTRL_EN to 1.
+            - Generate write transfers, and allow the ACK Counter to reach 0 / timeout on stretch.
+            - While stretching, sometimes write to the TARGET_ACK_CTRL.NACK bit to NACK immediately.
+            - While stretching, sometimes write a new value to the ACK Counter to continue ACK'ing

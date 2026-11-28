@@ -1,0 +1,272 @@
+"""Tool implementations: thin wrappers around ingest/pack/memory. No model calls."""
+
+from __future__ import annotations
+
+from pathlib import Path
+from typing import Any
+
+from ingest.memory import MEMORY_TYPES, MemoryStore
+from ingest.pack import (
+    DEFAULT_CANDIDATE_K,
+    DEFAULT_INPUT_BUDGET,
+    MAX_INPUT_BUDGET,
+    OUTPUT_RESERVE_TOKENS,
+    pack_context,
+    resolve_budgets,
+)
+from ingest.store import ChunkStore
+
+from .paths import index_path, memory_path, project_root
+
+
+def _tags(value: Any) -> list[str]:
+    if value is None or value == "":
+        return []
+    if isinstance(value, str):
+        return [part.strip() for part in value.split(",") if part.strip()]
+    return [str(v).strip() for v in value if str(v).strip()]
+
+
+def _citation_of(obj: Any) -> str:
+    value = getattr(obj, "citation", "")
+    return value() if callable(value) else (value or "")
+
+
+def _cite_chunk(chunk, score: float | None = None) -> dict[str, Any]:
+    rec = {
+        "citation": _citation_of(chunk),
+        "source_type": chunk.source_type,
+        "title": chunk.title,
+        "path": chunk.path,
+        "start_line": chunk.start_line,
+        "end_line": chunk.end_line,
+        "tokens": chunk.tokens,
+        "chunk_id": chunk.chunk_id,
+    }
+    if score is not None:
+        rec["score"] = round(float(score), 4)
+    return rec
+
+
+def _cite_memory(item, score: float | None = None) -> dict[str, Any]:
+    rec = {
+        "citation": _citation_of(item),
+        "memory_type": getattr(item, "memory_type", None),
+        "title": item.title,
+        "path": item.path,
+        "start_line": item.start_line,
+        "end_line": item.end_line,
+        "tokens": item.tokens,
+    }
+    item_id = getattr(item, "item_id", None) or getattr(item, "chunk_id", None)
+    if item_id:
+        rec["item_id"] = item_id
+    if score is not None:
+        rec["score"] = round(float(score), 4)
+    return rec
+
+
+class VerifTools:
+    def __init__(
+        self,
+        *,
+        root: Path | None = None,
+        index: Path | None = None,
+        memory: Path | None = None,
+    ) -> None:
+        self.root = (root or project_root()).resolve()
+        self.index = (index or index_path(self.root)).resolve()
+        self.memory = (memory or memory_path(self.root)).resolve()
+        self._chunks: ChunkStore | None = None
+
+    def _chunk_store(self) -> ChunkStore:
+        if self._chunks is None:
+            if not self.index.is_file():
+                raise FileNotFoundError(f"chunk index not found: {self.index}")
+            self._chunks = ChunkStore.load(self.index)
+        return self._chunks
+
+    def _memory_store(self) -> MemoryStore:
+        return MemoryStore.load(self.memory)
+
+    def get_budget(
+        self,
+        input_budget: int = DEFAULT_INPUT_BUDGET,
+        retrieved_budget: int | None = None,
+        memory_budget: int | None = None,
+        instruction_budget: int | None = None,
+    ) -> dict[str, Any]:
+        input_budget, retrieved, memory, instruction = resolve_budgets(
+            input_budget,
+            retrieved_budget=retrieved_budget,
+            memory_budget=memory_budget,
+            instruction_budget=instruction_budget,
+        )
+        return {
+            "input_budget": input_budget,
+            "retrieved_budget": retrieved,
+            "memory_budget": memory,
+            "instruction_budget": instruction,
+            "output_reserve_tokens": OUTPUT_RESERVE_TOKENS,
+            "max_input_budget": MAX_INPUT_BUDGET,
+            "notes": (
+                "Default split is ~20K retrieved / 6K memory / 6K instructions at 32K input. "
+                "The 8K output reserve is not consumed by packing. Do not fill a 256K context window. "
+                "This service does not call a model; the harness should send packed context plus "
+                "its own instructions (within the instruction bucket) to local qwen3.8-27b."
+            ),
+            "index": str(self.index),
+            "memory": str(self.memory),
+            "memory_exists": self.memory.is_file(),
+        }
+
+    def search_chunks(self, query: str, k: int = 8) -> dict[str, Any]:
+        if not (query or "").strip():
+            raise ValueError("query is required")
+        k = int(k) if k is not None else 8
+        hits = self._chunk_store().search(query, k=k)
+        return {
+            "query": query,
+            "k": k,
+            "hits": [
+                {**_cite_chunk(chunk, score), "preview": (chunk.text or "")[:240]}
+                for score, chunk in hits
+            ],
+        }
+
+    def pack_context(
+        self,
+        query: str,
+        input_budget: int = DEFAULT_INPUT_BUDGET,
+        k: int = DEFAULT_CANDIDATE_K,
+        include_memory: bool = True,
+        retrieved_budget: int | None = None,
+        memory_budget: int | None = None,
+        instruction_budget: int | None = None,
+        include_text: bool = True,
+    ) -> dict[str, Any]:
+        if not (query or "").strip():
+            raise ValueError("query is required")
+        mem_store = None
+        if include_memory and self.memory.is_file():
+            mem_store = self._memory_store()
+        result = pack_context(
+            self._chunk_store(),
+            query=query,
+            input_budget=int(input_budget) if input_budget is not None else DEFAULT_INPUT_BUDGET,
+            retrieved_budget=retrieved_budget,
+            memory_budget=memory_budget,
+            instruction_budget=instruction_budget,
+            candidate_k=int(k) if k is not None else DEFAULT_CANDIDATE_K,
+            memory_store=mem_store,
+        )
+        out: dict[str, Any] = {
+            "query": result.query,
+            "input_budget": result.input_budget,
+            "retrieved_budget": result.retrieved_budget,
+            "packed_retrieved_tokens": result.packed_tokens,
+            "unused_retrieved_tokens": result.unused_retrieved_tokens,
+            "reserved_memory_tokens": result.reserved_memory_tokens,
+            "packed_memory_tokens": result.packed_memory_tokens,
+            "unused_memory_tokens": result.unused_memory_tokens,
+            "reserved_instruction_tokens": result.reserved_instruction_tokens,
+            "output_reserve_tokens": result.output_reserve_tokens,
+            "packed_items": len(result.items),
+            "dropped_retrieved": len(result.dropped),
+            "packed_memory_items": len(result.memory_items),
+            "dropped_memory": len(result.dropped_memory),
+            "by_source_type": result.by_source_type,
+            "memory_by_type": result.memory_by_type,
+            "retrieved_citations": [_cite_chunk(item) for item in result.items],
+            "memory_citations": [_cite_memory(item) for item in result.memory_items],
+            "memory_attached": mem_store is not None,
+        }
+        if include_text:
+            out["retrieved_text"] = result.text
+            out["memory_text"] = result.memory_text
+        return out
+
+    def memory_search(self, query: str, k: int = 8) -> dict[str, Any]:
+        if not (query or "").strip():
+            raise ValueError("query is required")
+        store = self._memory_store()
+        hits = store.search(query, k=int(k) if k is not None else 8)
+        return {
+            "query": query,
+            "k": k,
+            "store": str(self.memory),
+            "stats": store.stats(),
+            "hits": [_cite_memory(item, score) for score, item in hits],
+        }
+
+    def memory_list(self, memory_type: str | None = None) -> dict[str, Any]:
+        store = self._memory_store()
+        if memory_type and memory_type not in MEMORY_TYPES:
+            raise ValueError(f"memory_type must be one of {MEMORY_TYPES}")
+        rows = [it for it in store.items if memory_type is None or it.memory_type == memory_type]
+        return {
+            "store": str(self.memory),
+            "stats": store.stats(),
+            "items": [
+                {
+                    **_cite_memory(it),
+                    "item_id": it.item_id,
+                    "tags": it.tags,
+                    "sample": bool((it.extras or {}).get("sample")),
+                }
+                for it in rows
+            ],
+        }
+
+    def memory_write(
+        self,
+        memory_type: str,
+        *,
+        text: str = "",
+        path: str = "",
+        start_line: int | None = None,
+        end_line: int | None = None,
+        title: str = "",
+        tags: Any = None,
+        symbols: Any = None,
+        from_file: str = "",
+        item_id: str = "",
+        sample: bool = False,
+    ) -> dict[str, Any]:
+        if memory_type not in MEMORY_TYPES:
+            raise ValueError(f"memory_type must be one of {MEMORY_TYPES}")
+        store = self._memory_store()
+        extras = {"sample": True} if sample else None
+        tag_list = _tags(tags)
+        sym_list = _tags(symbols)
+        if from_file:
+            item = store.write_from_file(
+                memory_type,
+                from_file,
+                path=path or None,
+                start_line=start_line,
+                end_line=end_line,
+                title=title or "",
+                tags=tag_list,
+                symbols=sym_list,
+                item_id=item_id or None,
+                extras=extras,
+            )
+        else:
+            if not text or not path or start_line is None or end_line is None:
+                raise ValueError("memory_write requires text, path, start_line, and end_line (or from_file)")
+            item = store.write(
+                memory_type,
+                text,
+                str(path),
+                int(start_line),
+                int(end_line),
+                title=title or "",
+                tags=tag_list,
+                symbols=sym_list,
+                item_id=item_id or None,
+                extras=extras,
+            )
+        rec = item.to_record()
+        rec["store"] = str(self.memory)
+        return rec

@@ -1,0 +1,85 @@
+CITE: file i2c_env_cov (5) (dv/env/i2c_env_cov.sv:274-355)
+TYPE: testbench
+----------------------------------------------------------------------
+//  1 -> NACK
+  cp_target_read_ack_nack: coverpoint {signal, rw_ack_nack} {
+                                    // Read request start   // request termination
+    bins read_req_ack_before_stop    = ({2'b01, 1'b1} => {2'b10, 1'b0});
+    bins read_req_nack_before_rstart = ({2'b01, 1'b1} => {2'b11, 1'b0});
+    // This scenario is not possible to achieve since in target mode, DUT will receive NACK/ACK
+    // from external host.
+    // With ACK, SDA will be driven low, but RStart requires SDA transition from high to low
+    ignore_bins read_req_ack_before_rstart = ({2'b01, 1'b1} => {2'b11, 1'b0});
+    // Similar to above bin, Stop requires SDA low to high transition,
+    // but during NACK SDA is driven high
+    ignore_bins read_req_nack_before_stop = ({2'b01, 1'b1} => {2'b10, 1'b0});
+  }
+endgroup : i2c_acq_fifo_cg
+// Cover different back to back transactions issued by or received by DUT
+// in host and target modes
+covergroup i2c_b2b_txn_cg with function sample(bit[7:0] past_addr, bit[7:0] addr, bit en);
+     option.per_instance = 1;
+     B2B_txn_cp : coverpoint {past_addr[0], addr[0], (past_addr[7:1] != addr[7:1])} iff (en) {
+       bins b2b_write_same_addr = {3'b000};
+       bins b2b_write_different_addr = {3'b001};
+       bins read_after_write_same_addr = {3'b010};
+       bins read_after_write_different_addr = {3'b011};
+       bins write_after_read_same_addr = {3'b100};
+       bins write_after_read_different_addr = {3'b101};
+       bins b2b_read_same_addr = {3'b110};
+       bins b2b_read_different_addr = {3'b111};
+     }
+endgroup
+
+// Cover timing parameters of I2C transactions
+covergroup i2c_timing_param_cg(string name="i2c_timing_param_cg") with
+  function sample(bit[15:0] param);
+  option.per_instance = 1;
+  option.name = name;
+  cp_timing_param : coverpoint param {
+    bins zero = {0};
+    bins low = {[1: 100]};
+    bins med = {[101: 1000]};
+    bins high = {[1001: 65535]};
+  }
+endgroup : i2c_timing_param_cg
+
+// Cover SCL stretch functionality in Host and Target modes
+covergroup i2c_scl_stretch_cg(bit[15:0] FIFO_SIZE) with function sample(
+  bit host_mode,
+  bit intr_stretch_timeout,
+  bit host_timeout_ctrl_en,
+  bit intr_tx_stretch,
+  bit intr_acq_stretch,
+  uint acq_fifo_size,
+  uint tx_fifo_size
+);
+  /////////////////////////////////////////
+  // CLOCK STRETCHING : DUT -> HOST_MODE //
+  /////////////////////////////////////////
+
+  // Stretch detected if cio_scl_en_o is not asserted but still cio_scl_i low which indicates
+  // target device is stretching the clock, if the number of cycles SCL is stretched exceeds
+  // a timeout value intr_stretch_timeout is raised
+  cp_host_mode_stretch : coverpoint intr_stretch_timeout iff (
+      host_mode && host_timeout_ctrl_en){
+    bins stretch = {1};
+    ignore_bins unused = {0};
+  }
+
+  ///////////////////////////////////////////
+  // CLOCK STRETCHING : DUT -> TARGET_MODE //
+  ///////////////////////////////////////////
+
+  // Target mode SCL stretch due to three scenarios
+  // 1. ACQ full, can be an Address or Write data byte, both indicated by intr_acq_stretch
+  // 2. During Read transaction, if TX FIFO is empty and ACQ FIFO has read transaction, indicated
+  //    by intr_tx_stretch
+  // 3. For a Read transaction, if ACQ FIFO has more than one entry, indicated by intr_tx_stretch
+  cp_acq_fifo_size : coverpoint acq_fifo_size {
+    bins empty = {0};
+    bins not_empty = {[1:FIFO_SIZE-1]};
+  }
+  cp_tx_fifo_size : coverpoint tx_fifo_size {
+    bins empty = {0};
+    bins not_empty = {[1:FIFO_SIZE-1]};

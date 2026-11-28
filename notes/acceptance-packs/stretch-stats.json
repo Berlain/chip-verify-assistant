@@ -1,0 +1,439 @@
+{
+  "query": "target clock stretching",
+  "input_budget": 32000,
+  "retrieved_budget": 20000,
+  "packed_retrieved_tokens": 19985,
+  "unused_retrieved_tokens": 15,
+  "reserved_memory_tokens": 6000,
+  "packed_memory_tokens": 679,
+  "unused_memory_tokens": 5321,
+  "reserved_instruction_tokens": 6000,
+  "output_reserve_tokens": 8000,
+  "packed_items": 34,
+  "dropped_retrieved": 94,
+  "packed_memory_items": 5,
+  "dropped_memory": 0,
+  "by_source_type": {
+    "spec": {
+      "count": 12,
+      "tokens": 4059
+    },
+    "rtl": {
+      "count": 12,
+      "tokens": 8073
+    },
+    "testbench": {
+      "count": 10,
+      "tokens": 7853
+    }
+  },
+  "memory_by_type": {
+    "conclusion": {
+      "count": 2,
+      "tokens": 226
+    },
+    "failing_case": {
+      "count": 2,
+      "tokens": 262
+    },
+    "tool_result": {
+      "count": 1,
+      "tokens": 191
+    }
+  },
+  "retrieved_citations": [
+    {
+      "citation": "Theory of Operation > Functional Description > Target Module > Target Clock Stretching > Stretching after address read (doc/theory_of_operation.md:193-196)",
+      "source_type": "spec",
+      "title": "Theory of Operation > Functional Description > Target Module > Target Clock Stretching > Stretching after address read",
+      "path": "doc/theory_of_operation.md",
+      "start_line": 193,
+      "end_line": 196,
+      "tokens": 132,
+      "chunk_id": "doc/theory_of_operation.md:12"
+    },
+    {
+      "citation": "module i2c_target_fsm (1) (rtl/i2c_target_fsm.sv:8-73)",
+      "source_type": "rtl",
+      "title": "module i2c_target_fsm (1)",
+      "path": "rtl/i2c_target_fsm.sv",
+      "start_line": 8,
+      "end_line": 73,
+      "tokens": 647,
+      "chunk_id": "rtl/i2c_target_fsm.sv:0"
+    },
+    {
+      "citation": "file i2c_env_cov (5) (dv/env/i2c_env_cov.sv:274-355)",
+      "source_type": "testbench",
+      "title": "file i2c_env_cov (5)",
+      "path": "dv/env/i2c_env_cov.sv",
+      "start_line": 274,
+      "end_line": 355,
+      "tokens": 920,
+      "chunk_id": "dv/env/i2c_env_cov.sv:4"
+    },
+    {
+      "citation": "Theory of Operation > Functional Description > Target Module > Target Clock Stretching (doc/theory_of_operation.md:185-191)",
+      "source_type": "spec",
+      "title": "Theory of Operation > Functional Description > Target Module > Target Clock Stretching",
+      "path": "doc/theory_of_operation.md",
+      "start_line": 185,
+      "end_line": 191,
+      "tokens": 194,
+      "chunk_id": "doc/theory_of_operation.md:11"
+    },
+    {
+      "citation": "module i2c_controller_fsm (3) (rtl/i2c_controller_fsm.sv:128-208)",
+      "source_type": "rtl",
+      "title": "module i2c_controller_fsm (3)",
+      "path": "rtl/i2c_controller_fsm.sv",
+      "start_line": 128,
+      "end_line": 208,
+      "tokens": 774,
+      "chunk_id": "rtl/i2c_controller_fsm.sv:2"
+    },
+    {
+      "citation": "file i2c_env_cov (1) (dv/env/i2c_env_cov.sv:1-54)",
+      "source_type": "testbench",
+      "title": "file i2c_env_cov (1)",
+      "path": "dv/env/i2c_env_cov.sv",
+      "start_line": 1,
+      "end_line": 54,
+      "tokens": 691,
+      "chunk_id": "dv/env/i2c_env_cov.sv:0"
+    },
+    {
+      "citation": "Theory of Operation > Functional Description > Target Module > Target Clock Stretching > Stretching during write (doc/theory_of_operation.md:198-203)",
+      "source_type": "spec",
+      "title": "Theory of Operation > Functional Description > Target Module > Target Clock Stretching > Stretching during write",
+      "path": "doc/theory_of_operation.md",
+      "start_line": 198,
+      "end_line": 203,
+      "tokens": 159,
+      "chunk_id": "doc/theory_of_operation.md:13"
+    },
+    {
+      "citation": "module i2c_target_fsm (10) (rtl/i2c_target_fsm.sv:738-827)",
+      "source_type": "rtl",
+      "title": "module i2c_target_fsm (10)",
+      "path": "rtl/i2c_target_fsm.sv",
+      "start_line": 738,
+      "end_line": 827,
+      "tokens": 607,
+      "chunk_id": "rtl/i2c_target_fsm.sv:9"
+    },
+    {
+      "citation": "file i2c_base_vseq (2) (dv/env/seq_lib/i2c_base_vseq.sv:79-141)",
+      "source_type": "testbench",
+      "title": "file i2c_base_vseq (2)",
+      "path": "dv/env/seq_lib/i2c_base_vseq.sv",
+      "start_line": 79,
+      "end_line": 141,
+      "tokens": 742,
+      "chunk_id": "dv/env/seq_lib/i2c_base_vseq.sv:1"
+    },
+    {
+      "citation": "Theory of Operation > Functional Description > Target Module > Target Clock Stretching > Stretching during read (doc/theory_of_operation.md:205-212)",
+      "source_type": "spec",
+      "title": "Theory of Operation > Functional Description > Target Module > Target Clock Stretching > Stretching during read",
+      "path": "doc/theory_of_operation.md",
+      "start_line": 205,
+      "end_line": 212,
+      "tokens": 202,
+      "chunk_id": "doc/theory_of_operation.md:14"
+    },
+    {
+      "citation": "module i2c_target_fsm (2) (rtl/i2c_target_fsm.sv:66-142)",
+      "source_type": "rtl",
+      "title": "module i2c_target_fsm (2)",
+      "path": "rtl/i2c_target_fsm.sv",
+      "start_line": 66,
+      "end_line": 142,
+      "tokens": 616,
+      "chunk_id": "rtl/i2c_target_fsm.sv:1"
+    },
+    {
+      "citation": "file i2c_target_tx_stretch_ctrl_vseq (2) (dv/env/seq_lib/i2c_target_tx_stretch_ctrl_vseq.sv:79-173)",
+      "source_type": "testbench",
+      "title": "file i2c_target_tx_stretch_ctrl_vseq (2)",
+      "path": "dv/env/seq_lib/i2c_target_tx_stretch_ctrl_vseq.sv",
+      "start_line": 79,
+      "end_line": 173,
+      "tokens": 677,
+      "chunk_id": "dv/env/seq_lib/i2c_target_tx_stretch_ctrl_vseq.sv:1"
+    },
+    {
+      "citation": "Registers > TARGET_ACK_CTRL > TARGET_ACK_CTRL . NBYTES (doc/registers.md:792-807)",
+      "source_type": "spec",
+      "title": "Registers > TARGET_ACK_CTRL > TARGET_ACK_CTRL . NBYTES",
+      "path": "doc/registers.md",
+      "start_line": 792,
+      "end_line": 807,
+      "tokens": 280,
+      "chunk_id": "doc/registers.md:84"
+    },
+    {
+      "citation": "module i2c_target_fsm (3) (rtl/i2c_target_fsm.sv:131-237)",
+      "source_type": "rtl",
+      "title": "module i2c_target_fsm (3)",
+      "path": "rtl/i2c_target_fsm.sv",
+      "start_line": 131,
+      "end_line": 237,
+      "tokens": 703,
+      "chunk_id": "rtl/i2c_target_fsm.sv:2"
+    },
+    {
+      "citation": "file i2c_scoreboard (1) (dv/env/i2c_scoreboard.sv:1-61)",
+      "source_type": "testbench",
+      "title": "file i2c_scoreboard (1)",
+      "path": "dv/env/i2c_scoreboard.sv",
+      "start_line": 1,
+      "end_line": 61,
+      "tokens": 788,
+      "chunk_id": "dv/env/i2c_scoreboard.sv:0"
+    },
+    {
+      "citation": "Registers > TARGET_TIMEOUT_CTRL (doc/registers.md:724-732)",
+      "source_type": "spec",
+      "title": "Registers > TARGET_TIMEOUT_CTRL",
+      "path": "doc/registers.md",
+      "start_line": 724,
+      "end_line": 732,
+      "tokens": 130,
+      "chunk_id": "doc/registers.md:77"
+    },
+    {
+      "citation": "module i2c_target_fsm (4) (rtl/i2c_target_fsm.sv:232-315)",
+      "source_type": "rtl",
+      "title": "module i2c_target_fsm (4)",
+      "path": "rtl/i2c_target_fsm.sv",
+      "start_line": 232,
+      "end_line": 315,
+      "tokens": 742,
+      "chunk_id": "rtl/i2c_target_fsm.sv:3"
+    },
+    {
+      "citation": "file i2c_target_nack_acqfull_addr_vseq (1) (dv/env/seq_lib/i2c_target_nack_acqfull_addr_vseq.sv:1-73)",
+      "source_type": "testbench",
+      "title": "file i2c_target_nack_acqfull_addr_vseq (1)",
+      "path": "dv/env/seq_lib/i2c_target_nack_acqfull_addr_vseq.sv",
+      "start_line": 1,
+      "end_line": 73,
+      "tokens": 855,
+      "chunk_id": "dv/env/seq_lib/i2c_target_nack_acqfull_addr_vseq.sv:0"
+    },
+    {
+      "citation": "Theory of Operation > Functional Description > Target Module (doc/theory_of_operation.md:124-132)",
+      "source_type": "spec",
+      "title": "Theory of Operation > Functional Description > Target Module",
+      "path": "doc/theory_of_operation.md",
+      "start_line": 124,
+      "end_line": 132,
+      "tokens": 196,
+      "chunk_id": "doc/theory_of_operation.md:8"
+    },
+    {
+      "citation": "module i2c_controller_fsm (9) (rtl/i2c_controller_fsm.sv:664-759)",
+      "source_type": "rtl",
+      "title": "module i2c_controller_fsm (9)",
+      "path": "rtl/i2c_controller_fsm.sv",
+      "start_line": 664,
+      "end_line": 759,
+      "tokens": 668,
+      "chunk_id": "rtl/i2c_controller_fsm.sv:8"
+    },
+    {
+      "citation": "file i2c_base_vseq (9) (dv/env/seq_lib/i2c_base_vseq.sv:595-676)",
+      "source_type": "testbench",
+      "title": "file i2c_base_vseq (9)",
+      "path": "dv/env/seq_lib/i2c_base_vseq.sv",
+      "start_line": 595,
+      "end_line": 676,
+      "tokens": 991,
+      "chunk_id": "dv/env/seq_lib/i2c_base_vseq.sv:8"
+    },
+    {
+      "citation": "i2c_testplan (7) (data/i2c_testplan.hjson:500-574)",
+      "source_type": "spec",
+      "title": "i2c_testplan (7)",
+      "path": "data/i2c_testplan.hjson",
+      "start_line": 500,
+      "end_line": 574,
+      "tokens": 540,
+      "chunk_id": "data/i2c_testplan.hjson:6"
+    },
+    {
+      "citation": "module i2c_target_fsm (7) (rtl/i2c_target_fsm.sv:488-583)",
+      "source_type": "rtl",
+      "title": "module i2c_target_fsm (7)",
+      "path": "rtl/i2c_target_fsm.sv",
+      "start_line": 488,
+      "end_line": 583,
+      "tokens": 624,
+      "chunk_id": "rtl/i2c_target_fsm.sv:6"
+    },
+    {
+      "citation": "file i2c_target_tx_stretch_ctrl_vseq (1) (dv/env/seq_lib/i2c_target_tx_stretch_ctrl_vseq.sv:1-90)",
+      "source_type": "testbench",
+      "title": "file i2c_target_tx_stretch_ctrl_vseq (1)",
+      "path": "dv/env/seq_lib/i2c_target_tx_stretch_ctrl_vseq.sv",
+      "start_line": 1,
+      "end_line": 90,
+      "tokens": 725,
+      "chunk_id": "dv/env/seq_lib/i2c_target_tx_stretch_ctrl_vseq.sv:0"
+    },
+    {
+      "citation": "Overview > Features (README.md:17-49)",
+      "source_type": "spec",
+      "title": "Overview > Features",
+      "path": "README.md",
+      "start_line": 17,
+      "end_line": 49,
+      "tokens": 555,
+      "chunk_id": "README.md:2"
+    },
+    {
+      "citation": "module i2c_controller_fsm (5) (rtl/i2c_controller_fsm.sv:293-404)",
+      "source_type": "rtl",
+      "title": "module i2c_controller_fsm (5)",
+      "path": "rtl/i2c_controller_fsm.sv",
+      "start_line": 293,
+      "end_line": 404,
+      "tokens": 774,
+      "chunk_id": "rtl/i2c_controller_fsm.sv:4"
+    },
+    {
+      "citation": "file i2c_glitch_vseq (1) (dv/env/seq_lib/i2c_glitch_vseq.sv:1-71)",
+      "source_type": "testbench",
+      "title": "file i2c_glitch_vseq (1)",
+      "path": "dv/env/seq_lib/i2c_glitch_vseq.sv",
+      "start_line": 1,
+      "end_line": 71,
+      "tokens": 657,
+      "chunk_id": "dv/env/seq_lib/i2c_glitch_vseq.sv:0"
+    },
+    {
+      "citation": "Theory of Operation > Functional Description > Interrupts > Controller Module (1) (doc/theory_of_operation.md:360-399)",
+      "source_type": "spec",
+      "title": "Theory of Operation > Functional Description > Interrupts > Controller Module (1)",
+      "path": "doc/theory_of_operation.md",
+      "start_line": 360,
+      "end_line": 399,
+      "tokens": 856,
+      "chunk_id": "doc/theory_of_operation.md:24"
+    },
+    {
+      "citation": "module i2c_controller_fsm (1) (rtl/i2c_controller_fsm.sv:8-68)",
+      "source_type": "rtl",
+      "title": "module i2c_controller_fsm (1)",
+      "path": "rtl/i2c_controller_fsm.sv",
+      "start_line": 8,
+      "end_line": 68,
+      "tokens": 656,
+      "chunk_id": "rtl/i2c_controller_fsm.sv:0"
+    },
+    {
+      "citation": "file i2c_base_vseq (6) (dv/env/seq_lib/i2c_base_vseq.sv:378-463)",
+      "source_type": "testbench",
+      "title": "file i2c_base_vseq (6)",
+      "path": "dv/env/seq_lib/i2c_base_vseq.sv",
+      "start_line": 378,
+      "end_line": 463,
+      "tokens": 807,
+      "chunk_id": "dv/env/seq_lib/i2c_base_vseq.sv:5"
+    },
+    {
+      "citation": "i2c (13) (data/i2c.hjson:957-1027)",
+      "source_type": "spec",
+      "title": "i2c (13)",
+      "path": "data/i2c.hjson",
+      "start_line": 957,
+      "end_line": 1027,
+      "tokens": 689,
+      "chunk_id": "data/i2c.hjson:12"
+    },
+    {
+      "citation": "module i2c_target_fsm (12) (rtl/i2c_target_fsm.sv:902-983)",
+      "source_type": "rtl",
+      "title": "module i2c_target_fsm (12)",
+      "path": "rtl/i2c_target_fsm.sv",
+      "start_line": 902,
+      "end_line": 983,
+      "tokens": 651,
+      "chunk_id": "rtl/i2c_target_fsm.sv:11"
+    },
+    {
+      "citation": "Registers > TARGET_EVENTS (doc/registers.md:880-889)",
+      "source_type": "spec",
+      "title": "Registers > TARGET_EVENTS",
+      "path": "doc/registers.md",
+      "start_line": 880,
+      "end_line": 889,
+      "tokens": 126,
+      "chunk_id": "doc/registers.md:91"
+    },
+    {
+      "citation": "module i2c_target_fsm (11) (rtl/i2c_target_fsm.sv:814-912)",
+      "source_type": "rtl",
+      "title": "module i2c_target_fsm (11)",
+      "path": "rtl/i2c_target_fsm.sv",
+      "start_line": 814,
+      "end_line": 912,
+      "tokens": 611,
+      "chunk_id": "rtl/i2c_target_fsm.sv:10"
+    }
+  ],
+  "memory_citations": [
+    {
+      "citation": "Controller FSM detects target stretch on scl_i (cio_scl_i) (rtl/i2c_controller_fsm.sv:171-181)",
+      "memory_type": "conclusion",
+      "title": "Controller FSM detects target stretch on scl_i (cio_scl_i)",
+      "path": "rtl/i2c_controller_fsm.sv",
+      "start_line": 171,
+      "end_line": 181,
+      "tokens": 118,
+      "item_id": "conclusion:778a77192b"
+    },
+    {
+      "citation": "i2c_target_stretch_timeout: stretch timeout then unexpected NACK (data/memory/samples/sim/i2c_target_stretch_timeout.log:6-10)",
+      "memory_type": "failing_case",
+      "title": "i2c_target_stretch_timeout: stretch timeout then unexpected NACK",
+      "path": "data/memory/samples/sim/i2c_target_stretch_timeout.log",
+      "start_line": 6,
+      "end_line": 10,
+      "tokens": 112,
+      "item_id": "failing_case:5841bc607a"
+    },
+    {
+      "citation": "VCS sim log: i2c_target_stretch_timeout (UVM_ERROR) (data/memory/samples/sim/i2c_target_stretch_timeout.log:1-10)",
+      "memory_type": "tool_result",
+      "title": "VCS sim log: i2c_target_stretch_timeout (UVM_ERROR)",
+      "path": "data/memory/samples/sim/i2c_target_stretch_timeout.log",
+      "start_line": 1,
+      "end_line": 10,
+      "tokens": 191,
+      "item_id": "tool_result:e94a7fa8a9"
+    },
+    {
+      "citation": "Target stretches SCL in three documented cases (doc/theory_of_operation.md:185-191)",
+      "memory_type": "conclusion",
+      "title": "Target stretches SCL in three documented cases",
+      "path": "doc/theory_of_operation.md",
+      "start_line": 185,
+      "end_line": 191,
+      "tokens": 108,
+      "item_id": "conclusion:cf2cfd3be3"
+    },
+    {
+      "citation": "Verdi text export: stretch timeout, cio_scl_i held low (data/memory/samples/verdi/i2c_stretch_timeout.failure.txt:1-6)",
+      "memory_type": "failing_case",
+      "title": "Verdi text export: stretch timeout, cio_scl_i held low",
+      "path": "data/memory/samples/verdi/i2c_stretch_timeout.failure.txt",
+      "start_line": 1,
+      "end_line": 6,
+      "tokens": 150,
+      "item_id": "failing_case:fc9c9d2094"
+    }
+  ],
+  "memory_attached": true
+}

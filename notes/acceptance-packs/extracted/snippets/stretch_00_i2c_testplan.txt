@@ -1,0 +1,78 @@
+CITE: i2c_testplan (7) (data/i2c_testplan.hjson:500-574)
+TYPE: spec
+----------------------------------------------------------------------
+stay asserted until the causes are addressed.
+            '''
+      stage: V2
+      tests: ["i2c_target_fifo_watermarks_acq", "i2c_target_fifo_watermarks_tx"]
+    }
+    {
+      name: host_mode_config_perf
+      desc: '''
+            Test bus performance matches expectation based on configured timing parameters and clk_i
+
+            It is possible to predict the expected bus frequency during data bytes for a given configuration
+            in Host-Mode, assuming that both endpoints do not automatically flow-control the bus (due to
+            e.g. data starvation or backpressure).
+
+            Stimulus
+              - Configure DUT/Agent to Host/Target mode respectively
+              - Randomly configure clk_i and any valid set of timing parameters
+              - Ensure all transactions experience no delays (no stretching, data starvation etc.)
+
+            Checking:
+              - Calculate expected bus performance based on configuration
+              - Ensure that SCL frequency during data bytes matches expectation
+            '''
+      stage: V2
+      tests: ["i2c_host_perf", "i2c_host_perf_precise"]
+    }
+    {
+      name: host_mode_clock_stretching
+      desc: '''
+            Test that the Byte-Formatted Host-Mode FSM correctly handles a Target that clock-stretches
+
+            Host-mode has support for Targets which perform clock-stretching, and we should verify that
+            this implementation is robust for long and short periods of clock stretching. In particular,
+            there is a implementation restriction of "THIGH >= 4" to guarantee clock stretching is
+            detectable, so behaviour should be stimulated around that edge case.
+            Target-deassertion of clock stretching may not necessarily be synchronous to the Host's clock,
+            so ensure the Agent may release SCL asynchronously to the Host's input clock.
+
+            Stimulus
+              - Configure DUT/Agent to Host/Target mode respectively
+              - Randomly configure clk_i and any valid set of timing parameters
+                - Ensure sufficient test coverage around lower bound of "THIGH".
+              - Configure Agent to stretch SCL for randomized times.
+
+            Checking:
+              - Ensure that data is correctly received, and transactions complete successfully, for the
+                given valid space of timing parameters.
+              - Ensure that any documented restrictions are consistent with the behaviour.
+            '''
+      stage: V2
+      tests: ["i2c_host_stretch_timeout"]
+    }
+    {
+      name: target_mode_tx_stretch_ctrl
+      desc: '''
+            Test that the TX_STRETCH_CTRL feature prevents the TX
+
+            Stimulus
+              - Configure DUT/Agent to Target/Host mode respectively.
+              - Randomly enable TX_STRETCH_CTRL feature and write data into the TX FIFO prior to the
+                transfer start.
+              - Stimulate transactions, including transactions with multiple transfers
+                interspersed by RSTART conditions.
+
+            Checking
+              - Ensure that the TARGET_EVENTS.TX_PENDING bit goes high for new reads when the
+                TX_STRETCH_CTRL feature is enabled.
+              - Ensure that the target holds SCL low and does not continue the transfer until the
+                TARGET_EVENTS.TX_PENDING bit has cleared.
+            '''
+      stage: V2
+      tests: ["i2c_target_tx_stretch_ctrl"]
+    }
+    {
+      name: target_mode_nack_generation

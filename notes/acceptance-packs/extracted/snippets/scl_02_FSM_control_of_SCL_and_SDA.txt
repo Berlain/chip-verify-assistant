@@ -1,0 +1,16 @@
+CITE: Theory of Operation > Application Notes > FSM control of SCL and SDA (doc/theory_of_operation.md:582-594)
+TYPE: spec
+----------------------------------------------------------------------
+### FSM control of SCL and SDA
+
+SCL and SDA are generated through the internal state machine of the controller and target modules.
+Since SCL is directly decoded from the states, it can have short glitches during transition which the external target may be sensitive to if it is not using an over-sampling scheme.
+To counter this, the SCL and SDA outputs from the internal state machine are flopped before they are emitted.
+
+This adds a one cycle module clock delay to both signals.
+If the module clock is sufficiently faster than I<sup>2</sup>C line speeds (for example 24MHz), this is not an issue.
+However if the line speeds and the module clock speeds become very close (2x), the 1 cycle delay may have an impact, as the internal state machine may mistakenly think it has sampled an SDA that has not yet been updated.
+
+Therefore, it is recommended that the internal module clock frequency is much higher than the line speeds.
+Another reason to have this higher internal clock frequency is that the timing parameters can be more accurately defined, which helps attain the desired I<sup>2</sup>C clock rate.
+Since there are currently also a few cycles discrepancy between the specified timings and the actual ones (as described in the [Programmer's Guide](./programmers_guide.md#timing-parameter-tuning-algorithm)), it is recommended that the internal module clock frequency is at least 24x higher than the I<sup>2</sup>C line speeds.

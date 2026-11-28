@@ -1,0 +1,84 @@
+CITE: module i2c_controller_fsm (3) (rtl/i2c_controller_fsm.sv:128-208)
+TYPE: rtl
+----------------------------------------------------------------------
+tClockStart : tcount_d = 16'(thd_dat_i);
+        tClockLow   : tcount_d = 16'(tlow_i) - 16'(thd_dat_i);
+        tClockPulse : tcount_d = 16'(t_r_i) + 16'(thigh_i);
+        tClockHigh  : tcount_d = 16'(thigh_i);
+        tHoldBit    : tcount_d = 16'(t_f_i) + 16'(thd_dat_i);
+        tClockStop  : tcount_d = 16'(t_f_i) + 16'(tlow_i) - 16'(thd_dat_i);
+        tSetupStop  : tcount_d = 16'(t_r_i) + 16'(tsu_sto_i);
+        tNoDelay    : tcount_d = 16'h0001;
+        default     : tcount_d = 16'h0001;
+      endcase
+    end else if (
+      host_enable_i ||
+      // If we disable Host-Mode mid-txn, keep counting until the end of
+      // byte, at which point we create a STOP condition then return to Idle.
+      (!host_idle_o && !host_enable_i)) begin
+      tcount_d = tcount_q - 1'b1;
+    end
+  end
+
+  always_ff @ (posedge clk_i or negedge rst_ni) begin : clk_counter
+    if (!rst_ni) begin
+      tcount_q <= '1;
+    end else begin
+      tcount_q <= tcount_d;
+    end
+  end
+
+  // Clock stretching/idle detection when i2c_ctrl.
+  // When in host mode, this is a stretch count for how long an external target
+  // has stretched the clock.
+  // When in target mode, this is an idle count for how long an external host
+  // has kept the clock idle after a START indication.
+  always_ff @ (posedge clk_i or negedge rst_ni) begin : clk_stretch
+    if (!rst_ni) begin
+      stretch_idle_cnt <= '0;
+    end else if (stretch_en && !scl_i) begin
+      // HOST-mode count of clock stretching
+      stretch_idle_cnt <= stretch_idle_cnt + 1'b1;
+    end else begin
+      stretch_idle_cnt <= '0;
+    end
+  end
+
+  // The TARGET can stretch the clock during any time that the host drives SCL to 0.
+  // However, we (the HOST) cannot know it is being stretched until we release SCL,
+  // usually trying to create the next clock pulse.
+  // There is a minimum 3-cycle round trip (1-cycle output flop, 2-cycle input synchronizer),
+  // between releasing the clock and observing the effect of releasing the clock on
+  // the inputs. However, this is really '1 + t_r + 2' as the bus also needs to slew to '1
+  // before can observe it. Even if the TARGET is not stretching the clock, we cannot
+  // confirm it until at-least this amount of time has elapsed.
+  //
+  // 'stretch_predict_cnt_expired' becomes active once we have observed (4 + t_r) cycles of
+  // delay, and if !scl_i at this point we know that the TARGET is stretching the clock.
+  // > This implementation requires 'thigh >= 4' to guarantee we don't miss stretching.
+  logic [30:0] stretch_cnt_threshold;
+  assign stretch_cnt_threshold = 31'd2 + 31'(t_r_i);
+
+  logic stretch_predict_cnt_expired;
+  always_ff @ (posedge clk_i or negedge rst_ni) begin
+    if (!rst_ni) begin
+      stretch_predict_cnt_expired <= 1'b0;
+    end else begin
+      if (stretch_idle_cnt == stretch_cnt_threshold) begin
+        stretch_predict_cnt_expired <= 1'b1;
+      end else if (!stretch_en) begin
+        stretch_predict_cnt_expired <= 1'b0;
+      end
+    end
+  end
+
+  // While the FSM is halted due to an unhandled 'nak' irq in Host-Mode, this counter can
+  // be used to trigger a timeout which disables Host-Mode and creates a STOP condition to
+  // end the transaction.
+  logic unhandled_nak_cnt_expired;
+  always_ff @ (posedge clk_i or negedge rst_ni) begin : unhandled_nak_cnt_b
+    if (!rst_ni) begin
+      unhandled_nak_cnt <= '0;
+      unhandled_nak_cnt_expired <= 1'b0;
+    end else if (incr_nak_cnt) begin
+      // Increment the counter while the FSM is halted in Idle.

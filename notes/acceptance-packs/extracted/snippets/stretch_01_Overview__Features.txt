@@ -1,0 +1,36 @@
+CITE: Overview > Features (README.md:17-49)
+TYPE: spec
+----------------------------------------------------------------------
+## Features
+
+- Two-pin clock-data parallel bidirectional external interface: SCL (serial clock line) and SDA (serial data line)
+- Support for I2C Controller ("I2C Master"<sup>1</sup>) and I2C Target ("I2C Slave"<sup>1</sup>) device modes
+- Support for Standard-mode (100 kbaud), Fast-mode (400 kbaud) and Fast-mode Plus (1 Mbaud)
+- Bandwidth up to 1 Mbaud
+- Support for all "Mandatory" features as specified for I2C Controllers (as listed in Table 2 of the [I2C specification (revision 6)](https://web.archive.org/web/20210813122132/https://www.nxp.com/docs/en/user-guide/UM10204.pdf)):
+    - Start condition
+    - Stop condition
+    - Acknowledge (ACK)
+    - 7-bit target address
+- Support for the following optional capabilities:
+    - Clock stretching in the controller mode
+    - Automatic clock stretching in the target mode<sup>2</sup>
+    - Programmable automatic ACK control in the target mode
+- Support for multi-controller features:
+    - Controller-controller clock synchronization
+    - Controller bus arbitration
+    - Target responses to broadcast transfers (similar to arbitration)
+    - Bus idle detection
+- Byte-formatted register interface with four separate queues: two queues in the controller mode, one for holding read data (RX), the other for holding bytes to be transmitted (TX: addresses or write data) and two queues in the target mode, for holding read (RX) and write (TX) data
+- Direct SCL and SDA control in "Override mode" (for debugging)
+- SCL and SDA ports mapped to I/O via the pinmux
+- Interrupts in the controller mode for FMT and RX FIFO overflow, target NACK, SCL/SDA signal interference, timeout, unstable SDA signal levels, and transaction complete
+- Interrupts in the target mode for TX FIFO empty during a read, TX FIFO nonempty at the end of a read, TX overflow and ACQ FIFO full, controller sending STOP after ACK, and controller ceasing to send SCL pulses during an ongoing transaction
+- Loopback support with external controller when in target operation
+- SW may reset I2C block using the Reset Manager
+
+<sup>1</sup> lowRISC is avoiding the fraught terms master/slave and defaulting to controller/target where applicable.
+
+<sup>2</sup> The target is only compatible with controllers that support clock stretching.
+For controllers that do not support clock stretching, it is expected that there must be an additional protocol to guarantee there is always sufficient space and data.
+These protocols are not in scope of this document.

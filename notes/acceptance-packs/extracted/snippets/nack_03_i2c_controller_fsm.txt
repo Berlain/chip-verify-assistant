@@ -1,0 +1,90 @@
+CITE: module i2c_controller_fsm (8) (rtl/i2c_controller_fsm.sv:584-670)
+TYPE: rtl
+----------------------------------------------------------------------
+host_idle_o = 1'b1;
+        sda_d = 1'b1;
+        scl_d = 1'b1;
+        transmitting_o = 1'b0;
+        log_start = 1'b0;
+        log_stop = 1'b0;
+        event_scl_interference_o = 1'b0;
+        ctrl_symbol_failed = 1'b0;
+        fmt_fifo_rready_o = 1'b0;
+        rx_fifo_wvalid_o = 1'b0;
+        rx_fifo_wdata_o = RX_FIFO_WIDTH'(0);
+        event_nak_o = 1'b0;
+        event_sda_unstable_o = 1'b0;
+        event_cmd_complete_o = 1'b0;
+      end
+    endcase // unique case (state_q)
+  end
+
+  // Conditional state transition
+  always_comb begin : state_functions
+    state_d = state_q;
+    load_tcount = 1'b0;
+    tcount_sel = tNoDelay;
+    bit_decr = 1'b0;
+    bit_clr = 1'b0;
+    byte_decr = 1'b0;
+    byte_clr = 1'b0;
+    read_byte_clr = 1'b0;
+    shift_data_en = 1'b0;
+    req_restart = 1'b0;
+    auto_stop_d = auto_stop_q;
+
+    unique case (state_q)
+      // Idle: initial state, SDA is released (high), and SCL is released if there is no ongoing
+      // transaction.
+      Idle : begin
+        if (host_enable_i) begin
+          if (unhandled_unexp_nak_i || unhandled_nak_timeout_i || halt_controller_i) begin
+            // If we are awaiting software to handle an unexpected NACK, halt the FSM here.
+            // The current transaction does not end, and SCL remains in its current state.
+            // Software typically should handle an unexpected NACK by either disabling the
+            // controller (causing host_enable_i to fall) or by the following sequence:
+            //   1. Clear and/or populate the FMT FIFO.
+            //   2. Clear CONTROLLER_EVENTS.NACK
+            // Note that if the timeout feature is enabled, the controller will be forced to
+            // issue a Stop if software takes too long to address the NACK. A short timeout
+            // could also be used to automatically issue a Stop whenever an unexpected NACK
+            // occurs.
+            // Note that we may also halt here on a bus timeout or if arbitration was lost, so
+            // software may fix up the FIFOs before beginning a new transaction.
+            if (trans_started && unhandled_nak_cnt_expired) begin
+              // If our timeout counter expires, generate a STOP condition automatically.
+              auto_stop_d = 1'b1;
+              state_d = ClockStop;
+              load_tcount = 1'b1;
+              tcount_sel = tClockStop;
+            end
+          end else if (fmt_fifo_rvalid_i) begin
+            if (trans_started || bus_free_i) begin
+              state_d = Active;
+            end
+          end
+        end else if (trans_started && !host_enable_i) begin
+            auto_stop_d = 1'b1;
+            state_d = ClockStop;
+            load_tcount = 1'b1;
+            tcount_sel = tClockStop;
+        end
+      end
+
+      ///////////////
+      // HOST MODE //
+      ///////////////
+
+      // SetupStart: SDA and SCL are released
+      SetupStart : begin
+        if (!trans_started && !scl_i) begin
+          // This was the start of a transaction, but another device beat us to access. Go back to
+          // Idle, and wait for the next turn.
+          state_d = Idle;
+        end else if (trans_started && !scl_i && !scl_i_q && stretch_predict_cnt_expired) begin
+          // Saw stretching. Remain in this state and don't count down until we see SCL high.
+          state_d = SetupStart;
+          load_tcount = 1'b1;
+          // This double-counts the rise time, unfortunately.
+          tcount_sel = tSetupStart;
+        end else if (trans_started && !scl_i && scl_i_q) begin

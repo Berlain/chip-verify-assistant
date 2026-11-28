@@ -1,0 +1,246 @@
+"""Local MCP stdio smoke test. Does not start Claude Code, Deepseek, or any model."""
+
+from __future__ import annotations
+
+import json
+import os
+import shutil
+import subprocess
+import sys
+import tempfile
+from pathlib import Path
+
+from .paths import index_path, memory_path, project_root
+from .server import read_message, write_message
+
+
+class SmokeError(RuntimeError):
+    pass
+
+
+def _rpc(proc: subprocess.Popen, method: str, params: dict | None = None, req_id: int = 1) -> dict:
+    msg: dict = {"jsonrpc": "2.0", "id": req_id, "method": method}
+    if params is not None:
+        msg["params"] = params
+    assert proc.stdin is not None and proc.stdout is not None
+    write_message(msg, proc.stdin)
+    reply = read_message(proc.stdout)
+    if reply is None:
+        stderr = ""
+        if proc.stderr is not None:
+            stderr = proc.stderr.read().decode("utf-8", errors="replace")
+        raise SmokeError(f"EOF waiting for {method}. stderr:\n{stderr}")
+    if "error" in reply:
+        raise SmokeError(f"{method} JSON-RPC error: {reply['error']}")
+    return reply
+
+
+def _notify(proc: subprocess.Popen, method: str, params: dict | None = None) -> None:
+    msg: dict = {"jsonrpc": "2.0", "method": method}
+    if params is not None:
+        msg["params"] = params
+    assert proc.stdin is not None
+    write_message(msg, proc.stdin)
+
+
+def _call_tool(proc: subprocess.Popen, name: str, arguments: dict, req_id: int) -> tuple[dict, bool, str]:
+    reply = _rpc(proc, "tools/call", {"name": name, "arguments": arguments}, req_id=req_id)
+    result = reply.get("result") or {}
+    content = result.get("content") or []
+    text = content[0]["text"] if content else ""
+    is_error = bool(result.get("isError"))
+    payload: dict = {}
+    if not is_error:
+        try:
+            payload = json.loads(text)
+        except json.JSONDecodeError as exc:
+            raise SmokeError(f"{name} returned non-JSON text: {text[:400]}") from exc
+    return payload, is_error, text
+
+
+def _check_citations(items: list[dict], label: str) -> None:
+    if not items:
+        raise SmokeError(f"{label}: expected at least one cited item")
+    missing = []
+    for item in items:
+        citation = item.get("citation") or ""
+        path = item.get("path") or ""
+        start = item.get("start_line")
+        end = item.get("end_line")
+        loc = f"{path}:{start}-{end}" if path and start is not None and end is not None else ""
+        if not citation or not loc or loc not in citation:
+            missing.append(item)
+    if missing:
+        raise SmokeError(f"{label}: missing path+line citation on {missing[:3]}")
+
+
+def run() -> int:
+    root = project_root()
+    index = index_path(root)
+    memory = memory_path(root)
+    if not index.is_file():
+        print(f"FAIL: chunk index not found: {index}", file=sys.stderr)
+        return 2
+
+    tmp = Path(tempfile.mkdtemp(prefix="verif-mcp-smoke-"))
+    try:
+        smoke_memory = tmp / "verif_memory.jsonl"
+        if memory.is_file():
+            shutil.copy(memory, smoke_memory)
+        else:
+            smoke_memory.write_text("", encoding="utf-8")
+
+        env = os.environ.copy()
+        env["PYTHONPATH"] = str(root / "src") + (os.pathsep + env["PYTHONPATH"] if env.get("PYTHONPATH") else "")
+        env["PYTHONUNBUFFERED"] = "1"
+        env["VERIF_ROOT"] = str(root)
+        env["VERIF_INDEX"] = str(index)
+        env["VERIF_MEMORY"] = str(smoke_memory)
+
+        proc = subprocess.Popen(
+            [sys.executable, "-m", "verif_mcp"],
+            cwd=str(root),
+            env=env,
+            stdin=subprocess.PIPE,
+            stdout=subprocess.PIPE,
+            stderr=subprocess.PIPE,
+        )
+        try:
+            init = _rpc(
+                proc,
+                "initialize",
+                {
+                    "protocolVersion": "2024-11-05",
+                    "capabilities": {},
+                    "clientInfo": {"name": "verif-mcp-smoke", "version": "0.4.0"},
+                },
+                req_id=1,
+            )
+            server = (init.get("result") or {}).get("serverInfo") or {}
+            print(f"initialized: {server.get('name')} {server.get('version')}")
+            _notify(proc, "notifications/initialized")
+
+            listed = _rpc(proc, "tools/list", {}, req_id=2)
+            names = [t["name"] for t in (listed.get("result") or {}).get("tools") or []]
+            expected = {"search_chunks", "pack_context", "memory_search", "memory_write", "memory_list", "get_budget"}
+            missing = expected - set(names)
+            if missing:
+                raise SmokeError(f"tools/list missing {missing}; got {names}")
+            print(f"tools: {', '.join(names)}")
+
+            search, err, raw = _call_tool(proc, "search_chunks", {"query": "target clock stretching", "k": 5}, 3)
+            if err:
+                raise SmokeError(f"search_chunks failed: {raw}")
+            _check_citations(search.get("hits") or [], "search_chunks")
+            print("search_chunks:")
+            for hit in search["hits"]:
+                print(f"  {hit['score']:.2f}  {hit['source_type']:<10}  {hit['citation']}")
+
+            packed, err, raw = _call_tool(
+                proc,
+                "pack_context",
+                {"query": "target clock stretching", "input_budget": 32000, "include_memory": True},
+                4,
+            )
+            if err:
+                raise SmokeError(f"pack_context failed: {raw}")
+            retrieved = packed["packed_retrieved_tokens"]
+            retrieved_cap = packed["retrieved_budget"]
+            mem_tokens = packed["packed_memory_tokens"]
+            mem_cap = packed["reserved_memory_tokens"]
+            if retrieved > retrieved_cap:
+                raise SmokeError(f"retrieved {retrieved} exceeds budget {retrieved_cap}")
+            if mem_tokens > mem_cap:
+                raise SmokeError(f"memory {mem_tokens} exceeds budget {mem_cap}")
+            if retrieved_cap != 20000 or mem_cap != 6000 or packed["reserved_instruction_tokens"] != 6000:
+                raise SmokeError(f"unexpected bucket split: {packed}")
+            if mem_tokens <= 0:
+                raise SmokeError("memory bucket was empty; expected seeded memory hits")
+            _check_citations(packed.get("retrieved_citations") or [], "pack_context retrieved")
+            _check_citations(packed.get("memory_citations") or [], "pack_context memory")
+            print("pack_context (target clock stretching):")
+            print(
+                f"  retrieved {retrieved}/{retrieved_cap} unused={packed['unused_retrieved_tokens']} "
+                f"items={packed['packed_items']}"
+            )
+            print(
+                f"  memory    {mem_tokens}/{mem_cap} unused={packed['unused_memory_tokens']} "
+                f"items={packed['packed_memory_items']}"
+            )
+            print(f"  instruction reserved={packed['reserved_instruction_tokens']} (unfilled by this server)")
+            print(f"  output reserve={packed['output_reserve_tokens']}")
+            print("  top retrieved citations:")
+            for item in packed["retrieved_citations"][:5]:
+                print(f"    - {item['source_type']:<10}  {item['citation']}")
+            print("  memory citations:")
+            for item in packed["memory_citations"]:
+                print(f"    - {item['memory_type']:<14}  {item['citation']}")
+
+            written, err, raw = _call_tool(
+                proc,
+                "memory_write",
+                {
+                    "memory_type": "conclusion",
+                    "title": "Smoke test: target clock stretching is documented in three cases",
+                    "text": (
+                        "Smoke-test conclusion: the target stretches SCL in three documented cases "
+                        "(address, write, read). See Theory of Operation."
+                    ),
+                    "path": "doc/theory_of_operation.md",
+                    "start_line": 185,
+                    "end_line": 191,
+                    "tags": ["sample", "smoke-test", "clock-stretching"],
+                    "sample": True,
+                },
+                5,
+            )
+            if err:
+                raise SmokeError(f"memory_write (conclusion) failed: {raw}")
+            if "citation" not in written or "theory_of_operation.md:185-191" not in written["citation"]:
+                raise SmokeError(f"memory_write missing citation: {written}")
+            print(f"memory_write ok: {written['citation']}")
+
+            _, err, raw = _call_tool(
+                proc,
+                "memory_write",
+                {
+                    "memory_type": "tool_result",
+                    "from_file": str(tmp / "waves" / "dump.fsdb"),
+                    "title": "should be rejected",
+                },
+                6,
+            )
+            if not err:
+                raise SmokeError("memory_write of a .fsdb path should have been rejected")
+            lowered = raw.lower()
+            if "waveform" not in lowered and "fsdb" not in lowered:
+                raise SmokeError(f"fsdb rejection message unexpected: {raw}")
+            print(f"memory_write .fsdb rejected: {raw}")
+
+            print("\nSMOKE TEST PASSED")
+            return 0
+        finally:
+            if proc.stdin:
+                proc.stdin.close()
+            try:
+                proc.wait(timeout=3)
+            except subprocess.TimeoutExpired:
+                proc.kill()
+                proc.wait(timeout=3)
+            if proc.returncode not in (0, None) and proc.returncode is not None:
+                err = proc.stderr.read().decode("utf-8", errors="replace") if proc.stderr else ""
+                if err.strip():
+                    print(f"server stderr:\n{err}", file=sys.stderr)
+    except SmokeError as exc:
+        print(f"FAIL: {exc}", file=sys.stderr)
+        return 1
+    finally:
+        shutil.rmtree(tmp, ignore_errors=True)
+
+
+def main() -> None:
+    raise SystemExit(run())
+
+
+if __name__ == "__main__":
+    main()

@@ -1,0 +1,4 @@
+CITE: Programmer's Guide > Controller Module Operations (doc/programmers_guide.md:115-115)
+TYPE: spec
+----------------------------------------------------------------------
+## Controller Module Operations

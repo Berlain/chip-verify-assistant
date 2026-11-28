@@ -1,0 +1,88 @@
+# MCP server: Claude Code and DeepSeek Harness
+
+The verification assistant is a **local, air-gapped stdio MCP server**. It wraps the existing ingest index, budget packer, and verification memory. It never calls Claude, DeepSeek, or any cloud model, and it makes no outbound API or embedding requests.
+
+The host (Claude Code or DeepSeek Harness) is only a UI/tool runner. After `pack_context` returns, the harness must send the packed retrieved text, packed memory text, and its own instructions (kept within the reserved 6K instruction bucket at 32K input) to a **locally deployed qwen3.8-27b**. This repository does not invoke that model in phase 1.
+
+## Start the server (stdio)
+
+From the repo root:
+
+```bash
+cd /path/to/verif-assistant
+./scripts/verif-mcp
+```
+
+Or:
+
+```bash
+cd /path/to/verif-assistant
+PYTHONPATH=src python3 -m verif_mcp
+```
+
+The process speaks MCP over stdin/stdout (Content-Length framed JSON-RPC). Logs go to stderr only. Environment (all optional):
+
+| Variable | Default |
+| --- | --- |
+| `VERIF_ROOT` | repository root (resolved from the package or the wrapper script) |
+| `VERIF_INDEX` | `data/index/i2c_chunks.jsonl` under `VERIF_ROOT` |
+| `VERIF_MEMORY` | `data/memory/verif_memory.jsonl` under `VERIF_ROOT` |
+
+No Python MCP SDK is required (stdlib only). There is nothing to `pip install` for the server itself.
+
+## Tools
+
+- `search_chunks` — lexical search over the cited chunk index
+- `pack_context` — retrieve + pack to the locked budget; attaches memory when the store file exists
+- `memory_search` / `memory_write` / `memory_list` — verification memory (waveforms such as FSDB/VPD/VCD are rejected)
+- `get_budget` — show the 32K / 64K bucket split and the 8K output reserve
+
+Locked budget: default 32K input (~20K retrieved, 6K memory, 6K instructions), cap 64K, 8K reserved for model output, citations on every packed item. Do not fill a 256K window.
+
+## Claude Code
+
+A project-scoped `.mcp.json` already lives at the repo root. If you start Claude Code in this directory, it should offer a `verif-assistant` stdio server that runs `./scripts/verif-mcp`.
+
+To add it yourself:
+
+```bash
+claude mcp add --transport stdio --scope project verif-assistant -- ./scripts/verif-mcp
+```
+
+If the harness working directory is not the repo, use an absolute path to the wrapper (see `configs/mcp/claude_desktop_config.snippet.json`). Claude Desktop uses the same `mcpServers` object in `claude_desktop_config.json` (for example `~/.config/Claude/claude_desktop_config.json` on Linux).
+
+This server does not need an Anthropic API key. Configure Claude Code / the company harness so the *model* it chats with is local qwen3.8-27b, not a cloud Claude endpoint.
+
+## DeepSeek Harness
+
+DeepSeek Harness has used more than one MCP registration shape. The server is a standard stdio MCP process, so any of the following should work; confirm against the DSH version you actually run. This project was not used to sign in to or launch DSH.
+
+**1. Ecosystem `mcp.json` (preferred when your DSH build can import JSON or read `.mcp.json` / `.dsh/mcp.json`).** Same keys as Claude Code: `mcpServers.<name>.type/command/args/env`. A filled-in example is `configs/mcp/deepseek-harness.mcp.json`. Some builds also accept this file via the MCP connector “import JSON” flow (`type: stdio`, `command`, `args`, optional `env`).
+
+**2. Official plugin row (`@deepseek-ai/dsh-mcp-client`).** Older / official docs (and [discussion #2815](https://github.com/deepseek-ai/deepseek-harness/discussions/2815)) register one server per plugin insert in `~/.dsh/cordis.patch.yml` or `.dsh/cordis.patch.yml`. Stdio fields are `transport: stdio`, `command`, `args`, `env`, and `cwd`. See `configs/mcp/deepseek-harness.cordis.patch.yml`. Pin the plugin package to your `dsh --version`. Tool names typically look like `mcp__verif-assistant__pack_context`.
+
+If a local DSH tree uses a different schema, keep `command` / `args` / `cwd` / `env` pointing at `scripts/verif-mcp` and adapt the wrapper keys only.
+
+The DeepSeek *model* must also be replaced, in the company offline environment, with local qwen3.8-27b. Do not let the harness call `api.deepseek.com`. See below.
+
+## Local Qwen endpoint (harness-side)
+
+Set these on the harness, not as required env for this MCP server:
+
+```bash
+export QWEN_BASE_URL=http://127.0.0.1:8000/v1
+export QWEN_MODEL=qwen3.8-27b
+```
+
+A copy lives in `configs/mcp/qwen.env.example`. The exact DSH / Claude Code field names for a custom OpenAI-compatible backend vary by version; use whatever “base URL + model name” setting your harness documents, pointed at the local server.
+
+`src/verif_mcp/qwen_client.py` is an optional, off-by-default helper that would POST to `QWEN_BASE_URL`. The MCP server and the default smoke test never import or call it.
+
+## Smoke test (no Claude Code or DeepSeek required)
+
+```bash
+cd /path/to/verif-assistant
+PYTHONPATH=src python3 -m verif_mcp.smoke
+```
+
+This spawns the stdio server, calls `initialize`, `tools/list`, `search_chunks`, `pack_context` (`target clock stretching`), `memory_write` (a tiny conclusion), and a rejected `.fsdb` write. It uses a temporary copy of the memory store and does not call a model.

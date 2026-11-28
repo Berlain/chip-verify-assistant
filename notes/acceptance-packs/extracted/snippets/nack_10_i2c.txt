@@ -1,0 +1,74 @@
+CITE: i2c (13) (data/i2c.hjson:957-1027)
+TYPE: spec
+----------------------------------------------------------------------
+desc: "Clock stretching timeout value (in units of input clock frequency)"
+        }
+        { bits: "31"
+          name: "EN"
+          desc: "Enable timeout feature and send NACK once the timeout has been reached"
+        }
+      ]
+    }
+    { name: "TARGET_NACK_COUNT"
+      desc: '''
+            Number of times the I2C target has NACK'ed a new transaction since the last read of this register.
+            Reading this register clears it.
+            This is useful because when the ACQ FIFO is full the software know that a NACK has occurred, but without this register would not know how many transactions it missed.
+            When it reaches its maximum value it will stay at that value.
+            '''
+      swaccess: "rc"
+      hwaccess: "hrw"
+      fields: [
+        { bits: "7:0" }
+      ]
+    }
+    { name: "TARGET_ACK_CTRL"
+      desc: "Controls for mid-transfer (N)ACK phase handling"
+      swaccess: "rw"
+      hwaccess: "hrw"
+      hwqe: true
+      hwext: true
+      fields: [
+        { bits: "8:0"
+          name: "NBYTES"
+          desc: '''
+                Remaining number of bytes the Target module may ACK automatically.
+
+                If !!CTRL.ACK_CTRL_EN is set to 1, the Target module will stretch the clock at the (N)ACK phase of a byte if this CSR is 0, awaiting software's instructions.
+
+                At the beginning of each Write transfer, this byte count is reset to 0.
+                Writes to this CSR also are only accepted while the Target module is stretching the clock.
+                The Target module will always ACK its address if the ACQ FIFO has space.
+                For data bytes afterwards, it will stop at the (N)ACK phase and stretch the clock when this CSR is 0.
+                For each data byte that is ACK'd in a transaction, the byte count will decrease by 1.
+
+                Note that a full ACQ FIFO can still cause the Target module to halt at the beginning of a new byte.
+                The ACK Control Mode provides an additional synchronization point, during the (N)ACK phase instead of after.
+                For both cases, !!TARGET_TIMEOUT_CTRL applies, and stretching past the timeout will produce an automatic NACK.
+
+                This mode can be used to implement the mid-transfer (N)ACK responses required by various SMBus protocols.
+                '''
+          tags: [// Writes only succeed in a specific stretching state. Exclude from write-checks.
+                 "excl:CsrNonInitTests:CsrExclWriteCheck"]
+        }
+        { bits: "31"
+          name: "NACK"
+          swaccess: "wo"
+          hwaccess: "hro"
+          desc: '''
+                When the Target module stretches on the (N)ACK phase of a Write due to !!TARGET_ACK_CTRL.NBYTES being 0, writing a 1 here will cause it to send a NACK.
+
+                If software chooses to NACK, note that the NACKing behavior is the same as if a stretch timeout occurred.
+                The rest of the transaction will be NACK'd, including subsequent transfers.
+                For the address byte, the (N)ACK phase of subsequent transfers will follow the behavior specified by !!CTRL.NACK_ADDR_AFTER_TIMEOUT.
+
+                Automatically clears to 0.
+                '''
+        }
+      ]
+    }
+    { name: "ACQ_FIFO_NEXT_DATA"
+      desc: '''
+            The data byte pending to be written to the ACQ FIFO.
+
+            This CSR is only valid while the Target module is stretching in the (N)ACK phase, indicated by !!STATUS.ACK_CTRL_STRETCH .

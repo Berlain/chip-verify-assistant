@@ -1,0 +1,1518 @@
+======================================================================
+CITE: module i2c (1) (rtl/i2c.sv:8-128)
+TYPE: rtl
+----------------------------------------------------------------------
+module i2c
+  import i2c_reg_pkg::*;
+#(
+  parameter logic [NumAlerts-1:0]           AlertAsyncOn              = {NumAlerts{1'b1}},
+  // Number of cycles a differential skew is tolerated on the alert signal
+  parameter int unsigned                    AlertSkewCycles           = 1,
+  parameter int unsigned                    InputDelayCycles          = 0,
+  parameter bit                             EnableRacl                = 1'b0,
+  parameter bit                             RaclErrorRsp              = EnableRacl,
+  parameter top_racl_pkg::racl_policy_sel_t RaclPolicySelVec[NumRegs] = '{NumRegs{0}}
+) (
+  input                                    clk_i,
+  input                                    rst_ni,
+  input  prim_ram_1p_pkg::ram_1p_cfg_req_t ram_cfg_i,
+  output prim_ram_1p_pkg::ram_1p_cfg_rsp_t ram_cfg_o,
+
+  // Bus Interface
+  input  tlul_pkg::tl_h2d_t tl_i,
+  output tlul_pkg::tl_d2h_t tl_o,
+
+  // Alerts
+  input  prim_alert_pkg::alert_rx_t [NumAlerts-1:0] alert_rx_i,
+  output prim_alert_pkg::alert_tx_t [NumAlerts-1:0] alert_tx_o,
+
+  // RACL interface
+  input  top_racl_pkg::racl_policy_vec_t racl_policies_i,
+  output top_racl_pkg::racl_error_log_t  racl_error_o,
+
+  // Generic IO
+  input                     cio_scl_i,
+  output logic              cio_scl_o,
+  output logic              cio_scl_en_o,
+  input                     cio_sda_i,
+  output logic              cio_sda_o,
+  output logic              cio_sda_en_o,
+
+  output logic              lsio_trigger_o,
+
+  // Interrupts
+  output logic              intr_fmt_threshold_o,
+  output logic              intr_rx_threshold_o,
+  output logic              intr_acq_threshold_o,
+  output logic              intr_rx_overflow_o,
+  output logic              intr_controller_halt_o,
+  output logic              intr_scl_interference_o,
+  output logic              intr_sda_interference_o,
+  output logic              intr_stretch_timeout_o,
+  output logic              intr_sda_unstable_o,
+  output logic              intr_cmd_complete_o,
+  output logic              intr_tx_stretch_o,
+  output logic              intr_tx_threshold_o,
+  output logic              intr_acq_stretch_o,
+  output logic              intr_unexp_stop_o,
+  output logic              intr_host_timeout_o
+);
+
+  i2c_reg2hw_t reg2hw;
+  i2c_hw2reg_t hw2reg;
+
+  logic [NumAlerts-1:0] alert_test, alerts;
+
+  i2c_reg_top #(
+    .EnableRacl(EnableRacl),
+    .RaclErrorRsp(RaclErrorRsp),
+    .RaclPolicySelVec(RaclPolicySelVec)
+  ) u_reg (
+    .clk_i,
+    .rst_ni,
+    .tl_i,
+    .tl_o,
+    .reg2hw,
+    .hw2reg,
+    .racl_policies_i,
+    .racl_error_o,
+    // SEC_CM: BUS.INTEGRITY
+    .intg_err_o(alerts[0])
+  );
+
+  assign alert_test = {
+    reg2hw.alert_test.q &
+    reg2hw.alert_test.qe
+  };
+
+  for (genvar i = 0; i < NumAlerts; i++) begin : gen_alert_tx
+    prim_alert_sender #(
+      .AsyncOn(AlertAsyncOn[i]),
+      .SkewCycles(AlertSkewCycles),
+      .IsFatal(1'b1)
+    ) u_prim_alert_sender (
+      .clk_i,
+      .rst_ni,
+      .alert_test_i  ( alert_test[i] ),
+      .alert_req_i   ( alerts[0]     ),
+      .alert_ack_o   (               ),
+      .alert_state_o (               ),
+      .alert_rx_i    ( alert_rx_i[i] ),
+      .alert_tx_o    ( alert_tx_o[i] )
+    );
+  end
+
+  logic scl_int;
+  logic sda_int;
+
+  i2c_core #(
+    .InputDelayCycles(InputDelayCycles)
+  ) i2c_core (
+    .clk_i,
+    .rst_ni,
+    .ram_cfg_i,
+    .ram_cfg_o,
+
+    .reg2hw,
+    .hw2reg,
+
+    .scl_i(cio_scl_i),
+    .scl_o(scl_int),
+    .sda_i(cio_sda_i),
+    .sda_o(sda_int),
+
+    .lsio_trigger_o,
+
+======================================================================
+CITE: module i2c (2) (rtl/i2c.sv:103-184)
+TYPE: rtl
+----------------------------------------------------------------------
+.alert_state_o (               ),
+      .alert_rx_i    ( alert_rx_i[i] ),
+      .alert_tx_o    ( alert_tx_o[i] )
+    );
+  end
+
+  logic scl_int;
+  logic sda_int;
+
+  i2c_core #(
+    .InputDelayCycles(InputDelayCycles)
+  ) i2c_core (
+    .clk_i,
+    .rst_ni,
+    .ram_cfg_i,
+    .ram_cfg_o,
+
+    .reg2hw,
+    .hw2reg,
+
+    .scl_i(cio_scl_i),
+    .scl_o(scl_int),
+    .sda_i(cio_sda_i),
+    .sda_o(sda_int),
+
+    .lsio_trigger_o,
+
+    .intr_fmt_threshold_o,
+    .intr_rx_threshold_o,
+    .intr_acq_threshold_o,
+    .intr_rx_overflow_o,
+    .intr_controller_halt_o,
+    .intr_scl_interference_o,
+    .intr_sda_interference_o,
+    .intr_stretch_timeout_o,
+    .intr_sda_unstable_o,
+    .intr_cmd_complete_o,
+    .intr_tx_stretch_o,
+    .intr_tx_threshold_o,
+    .intr_acq_stretch_o,
+    .intr_unexp_stop_o,
+    .intr_host_timeout_o
+  );
+
+  // For I2C, in standard, fast and fast-plus modes, outputs simulated as open-drain outputs.
+  // Asserting scl or sda high should be equivalent to a tri-state output.
+  // The output, when enabled, should only assert low.
+
+  assign cio_scl_o = 1'b0;
+  assign cio_sda_o = 1'b0;
+
+  assign cio_scl_en_o = ~scl_int;
+  assign cio_sda_en_o = ~sda_int;
+
+  `ASSERT_KNOWN(TlDValidKnownO_A, tl_o.d_valid)
+  `ASSERT_KNOWN(TlAReadyKnownO_A, tl_o.a_ready)
+  `ASSERT_KNOWN(AlertKnownO_A, alert_tx_o)
+  `ASSERT_KNOWN(CioSclKnownO_A, cio_scl_o)
+  `ASSERT_KNOWN(CioSclEnKnownO_A, cio_scl_en_o)
+  `ASSERT_KNOWN(CioSdaKnownO_A, cio_sda_o)
+  `ASSERT_KNOWN(CioSdaEnKnownO_A, cio_sda_en_o)
+  `ASSERT_KNOWN(IntrFmtWtmkKnownO_A, intr_fmt_threshold_o)
+  `ASSERT_KNOWN(IntrRxWtmkKnownO_A, intr_rx_threshold_o)
+  `ASSERT_KNOWN(IntrAcqWtmkKnownO_A, intr_acq_threshold_o)
+  `ASSERT_KNOWN(IntrRxOflwKnownO_A, intr_rx_overflow_o)
+  `ASSERT_KNOWN(IntrControllerHaltKnownO_A, intr_controller_halt_o)
+  `ASSERT_KNOWN(IntrSclInterfKnownO_A, intr_scl_interference_o)
+  `ASSERT_KNOWN(IntrSdaInterfKnownO_A, intr_sda_interference_o)
+  `ASSERT_KNOWN(IntrStretchTimeoutKnownO_A, intr_stretch_timeout_o)
+  `ASSERT_KNOWN(IntrSdaUnstableKnownO_A, intr_sda_unstable_o)
+  `ASSERT_KNOWN(IntrCommandCompleteKnownO_A, intr_cmd_complete_o)
+  `ASSERT_KNOWN(IntrTxStretchKnownO_A, intr_tx_stretch_o)
+  `ASSERT_KNOWN(IntrTxWtmkKnownO_A, intr_tx_threshold_o)
+  `ASSERT_KNOWN(IntrAcqStretchKnownO_A, intr_acq_stretch_o)
+  `ASSERT_KNOWN(IntrUnexpStopKnownO_A, intr_unexp_stop_o)
+  `ASSERT_KNOWN(IntrHostTimeoutKnownO_A, intr_host_timeout_o)
+  `ASSERT_KNOWN(LsioTriggerKnown_A, lsio_trigger_o)
+  `ASSERT_KNOWN(RaclErrorValidKnown_A, racl_error_o.valid)
+
+  // Alert assertions for reg_we onehot check
+  `ASSERT_PRIM_REG_WE_ONEHOT_ERROR_TRIGGER_ALERT(RegWeOnehotCheck_A, u_reg, alert_tx_o[0])
+endmodule
+
+======================================================================
+CITE: Theory of Operation > Application Notes > FSM control of SCL and SDA (doc/theory_of_operation.md:582-594)
+TYPE: spec
+----------------------------------------------------------------------
+### FSM control of SCL and SDA
+
+SCL and SDA are generated through the internal state machine of the controller and target modules.
+Since SCL is directly decoded from the states, it can have short glitches during transition which the external target may be sensitive to if it is not using an over-sampling scheme.
+To counter this, the SCL and SDA outputs from the internal state machine are flopped before they are emitted.
+
+This adds a one cycle module clock delay to both signals.
+If the module clock is sufficiently faster than I<sup>2</sup>C line speeds (for example 24MHz), this is not an issue.
+However if the line speeds and the module clock speeds become very close (2x), the 1 cycle delay may have an impact, as the internal state machine may mistakenly think it has sampled an SDA that has not yet been updated.
+
+Therefore, it is recommended that the internal module clock frequency is much higher than the line speeds.
+Another reason to have this higher internal clock frequency is that the timing parameters can be more accurately defined, which helps attain the desired I<sup>2</sup>C clock rate.
+Since there are currently also a few cycles discrepancy between the specified timings and the actual ones (as described in the [Programmer's Guide](./programmers_guide.md#timing-parameter-tuning-algorithm)), it is recommended that the internal module clock frequency is at least 24x higher than the I<sup>2</sup>C line speeds.
+
+======================================================================
+CITE: module i2c_controller_fsm (1) (rtl/i2c_controller_fsm.sv:8-68)
+TYPE: rtl
+----------------------------------------------------------------------
+module i2c_controller_fsm import i2c_pkg::*;
+#(
+  parameter int FifoDepth = 64,
+  localparam int FifoDepthWidth = $clog2(FifoDepth+1)
+) (
+  input        clk_i,  // clock
+  input        rst_ni, // active low reset
+
+  input        scl_i,  // serial clock input from i2c bus
+  output logic scl_o,  // serial clock output to i2c bus
+  input        sda_i,  // serial data input from i2c bus
+  output logic sda_o,  // serial data output to i2c bus
+  input        bus_free_i,     // High if the bus is free for a new transmission
+  output logic transmitting_o, // Controller is currently transmitting SDA
+
+  input        host_enable_i,     // enable host functionality
+  input        halt_controller_i, // Halt the controller FSM in Idle
+
+  input                      fmt_fifo_rvalid_i, // indicates there is valid data in fmt_fifo
+  input [FifoDepthWidth-1:0] fmt_fifo_depth_i,  // fmt_fifo_depth
+  output logic               fmt_fifo_rready_o, // populates fmt_fifo
+  input [7:0]                fmt_byte_i,        // byte in fmt_fifo to be sent to target
+  input                      fmt_flag_start_before_i, // issue start before sending byte
+  input                      fmt_flag_stop_after_i,   // issue stop after sending byte
+  input                      fmt_flag_read_bytes_i,   // indicates byte is an number of reads
+  input                      fmt_flag_read_continue_i,// host to send Ack to final byte read
+  input                      fmt_flag_nak_ok_i,       // no Ack is expected
+  input                      unhandled_unexp_nak_i,
+  input                      unhandled_nak_timeout_i, // NACK handler timeout event not cleared
+
+  output logic                     rx_fifo_wvalid_o, // high if there is valid data in rx_fifo
+  output logic [RX_FIFO_WIDTH-1:0] rx_fifo_wdata_o,  // byte in rx_fifo read from target
+
+  output logic       host_idle_o,      // indicates the host is idle
+
+  input [12:0] thigh_i,    // high period of the SCL in clock units
+  input [12:0] tlow_i,     // low period of the SCL in clock units
+  input [12:0] t_r_i,      // rise time of both SDA and SCL in clock units
+  input [12:0] t_f_i,      // fall time of both SDA and SCL in clock units
+  input [12:0] thd_sta_i,  // hold time for (repeated) START in clock units
+  input [12:0] tsu_sta_i,  // setup time for repeated START in clock units
+  input [12:0] tsu_sto_i,  // setup time for STOP in clock units
+  input [12:0] thd_dat_i,  // data hold time in clock units
+  input        sda_interference_i, // High when SCL is high and SDA doesn't match while transmitting
+  input [29:0] stretch_timeout_i,  // max time target connected to this host may stretch the clock
+  input        timeout_enable_i,   // assert if target stretches clock past max
+  input [30:0] host_nack_handler_timeout_i, // Timeout threshold for unhandled Host-Mode 'nak' irq.
+  input        host_nack_handler_timeout_en_i,
+
+  output logic event_nak_o,              // target didn't Ack when expected
+  output logic event_unhandled_nak_timeout_o, // SW didn't handle the NACK in time
+  output logic event_arbitration_lost_o, // Lost arbitration after beginning a transaction
+  output logic event_scl_interference_o, // other device forcing SCL low
+  output logic event_stretch_timeout_o,  // target stretches clock past max time
+  output logic event_sda_unstable_o,     // SDA is not constant during SCL pulse
+  output logic event_cmd_complete_o      // Command is complete
+);
+
+  // I2C bus clock timing variables
+  logic [15:0] tcount_q;      // current counter for setting delays
+
+======================================================================
+CITE: module i2c_controller_fsm (2) (rtl/i2c_controller_fsm.sv:61-134)
+TYPE: rtl
+----------------------------------------------------------------------
+output logic event_scl_interference_o, // other device forcing SCL low
+  output logic event_stretch_timeout_o,  // target stretches clock past max time
+  output logic event_sda_unstable_o,     // SDA is not constant during SCL pulse
+  output logic event_cmd_complete_o      // Command is complete
+);
+
+  // I2C bus clock timing variables
+  logic [15:0] tcount_q;      // current counter for setting delays
+  logic [15:0] tcount_d;      // next counter for setting delays
+  logic        load_tcount;   // indicates counter must be loaded
+  logic [30:0] stretch_idle_cnt; // counter for clock being stretched by target
+                                 // or clock idle by host.
+  logic [30:0] unhandled_nak_cnt; // In Host-mode, count cycles where the FSM is halted awaiting
+                                  // the nak irq to be handled by SW.
+  logic        incr_nak_cnt;
+
+  // (IP in HOST-Mode) This bit is active when the FSM is in a state where a TARGET might
+  // be trying to stretch the clock, preventing the controller FSM from continuing.
+  logic        stretch_en;
+
+  // Bit and byte counter variables
+  logic [2:0]  bit_index;     // bit being transmitted to or read from the bus
+  logic        bit_decr;      // indicates bit_index must be decremented by 1
+  logic        bit_clr;       // indicates bit_index must be reset to 7
+  logic [8:0]  byte_num;      // number of bytes to read
+  logic [8:0]  byte_index;    // byte being read from the bus
+  logic        byte_decr;     // indicates byte_index must be decremented by 1
+  logic        byte_clr;      // indicates byte_index must be reset to byte_num
+
+  // Other internal variables
+  logic        scl_d;         // scl internal
+  logic        sda_d;         // data internal
+  logic        scl_i_q;       // scl_i delayed by one clock
+  logic        sda_i_q;       // sda_i delayed by one clock
+  logic [7:0]  read_byte;     // register for reads from target
+  logic        read_byte_clr; // clear read_byte contents
+  logic        shift_data_en; // indicates data must be shifted in from the bus
+  logic        trans_started; // indicates a transaction has started
+  logic        pend_restart;  // there is a pending restart waiting to be processed
+  logic        req_restart;   // request restart
+  logic        log_start;     // indicates start is been issued
+  logic        log_stop;      // indicates stop is been issued
+  logic        auto_stop_d, auto_stop_q; // Tracks whether a Stop symbol was autonomously generated.
+  logic        ctrl_symbol_failed; // If SCL pulls low before the controller can issue Start/Stop
+
+  // Clock counter implementation
+  typedef enum logic [3:0] {
+    tSetupStart,
+    tHoldStart,
+    tClockStart,
+    tClockLow,
+    tClockPulse,
+    tClockHigh,
+    tHoldBit,
+    tClockStop,
+    tSetupStop,
+    tNoDelay
+  } tcount_sel_e;
+
+  tcount_sel_e tcount_sel;
+
+  always_comb begin : counter_functions
+    tcount_d = tcount_q;
+    if (load_tcount) begin
+      unique case (tcount_sel)
+        tSetupStart : tcount_d = 16'(t_r_i) + 16'(tsu_sta_i);
+        tHoldStart  : tcount_d = 16'(t_f_i) + 16'(thd_sta_i);
+        tClockStart : tcount_d = 16'(thd_dat_i);
+        tClockLow   : tcount_d = 16'(tlow_i) - 16'(thd_dat_i);
+        tClockPulse : tcount_d = 16'(t_r_i) + 16'(thigh_i);
+        tClockHigh  : tcount_d = 16'(thigh_i);
+        tHoldBit    : tcount_d = 16'(t_f_i) + 16'(thd_dat_i);
+        tClockStop  : tcount_d = 16'(t_f_i) + 16'(tlow_i) - 16'(thd_dat_i);
+        tSetupStop  : tcount_d = 16'(t_r_i) + 16'(tsu_sto_i);
+
+======================================================================
+CITE: module i2c_controller_fsm (3) (rtl/i2c_controller_fsm.sv:128-208)
+TYPE: rtl
+----------------------------------------------------------------------
+tClockStart : tcount_d = 16'(thd_dat_i);
+        tClockLow   : tcount_d = 16'(tlow_i) - 16'(thd_dat_i);
+        tClockPulse : tcount_d = 16'(t_r_i) + 16'(thigh_i);
+        tClockHigh  : tcount_d = 16'(thigh_i);
+        tHoldBit    : tcount_d = 16'(t_f_i) + 16'(thd_dat_i);
+        tClockStop  : tcount_d = 16'(t_f_i) + 16'(tlow_i) - 16'(thd_dat_i);
+        tSetupStop  : tcount_d = 16'(t_r_i) + 16'(tsu_sto_i);
+        tNoDelay    : tcount_d = 16'h0001;
+        default     : tcount_d = 16'h0001;
+      endcase
+    end else if (
+      host_enable_i ||
+      // If we disable Host-Mode mid-txn, keep counting until the end of
+      // byte, at which point we create a STOP condition then return to Idle.
+      (!host_idle_o && !host_enable_i)) begin
+      tcount_d = tcount_q - 1'b1;
+    end
+  end
+
+  always_ff @ (posedge clk_i or negedge rst_ni) begin : clk_counter
+    if (!rst_ni) begin
+      tcount_q <= '1;
+    end else begin
+      tcount_q <= tcount_d;
+    end
+  end
+
+  // Clock stretching/idle detection when i2c_ctrl.
+  // When in host mode, this is a stretch count for how long an external target
+  // has stretched the clock.
+  // When in target mode, this is an idle count for how long an external host
+  // has kept the clock idle after a START indication.
+  always_ff @ (posedge clk_i or negedge rst_ni) begin : clk_stretch
+    if (!rst_ni) begin
+      stretch_idle_cnt <= '0;
+    end else if (stretch_en && !scl_i) begin
+      // HOST-mode count of clock stretching
+      stretch_idle_cnt <= stretch_idle_cnt + 1'b1;
+    end else begin
+      stretch_idle_cnt <= '0;
+    end
+  end
+
+  // The TARGET can stretch the clock during any time that the host drives SCL to 0.
+  // However, we (the HOST) cannot know it is being stretched until we release SCL,
+  // usually trying to create the next clock pulse.
+  // There is a minimum 3-cycle round trip (1-cycle output flop, 2-cycle input synchronizer),
+  // between releasing the clock and observing the effect of releasing the clock on
+  // the inputs. However, this is really '1 + t_r + 2' as the bus also needs to slew to '1
+  // before can observe it. Even if the TARGET is not stretching the clock, we cannot
+  // confirm it until at-least this amount of time has elapsed.
+  //
+  // 'stretch_predict_cnt_expired' becomes active once we have observed (4 + t_r) cycles of
+  // delay, and if !scl_i at this point we know that the TARGET is stretching the clock.
+  // > This implementation requires 'thigh >= 4' to guarantee we don't miss stretching.
+  logic [30:0] stretch_cnt_threshold;
+  assign stretch_cnt_threshold = 31'd2 + 31'(t_r_i);
+
+  logic stretch_predict_cnt_expired;
+  always_ff @ (posedge clk_i or negedge rst_ni) begin
+    if (!rst_ni) begin
+      stretch_predict_cnt_expired <= 1'b0;
+    end else begin
+      if (stretch_idle_cnt == stretch_cnt_threshold) begin
+        stretch_predict_cnt_expired <= 1'b1;
+      end else if (!stretch_en) begin
+        stretch_predict_cnt_expired <= 1'b0;
+      end
+    end
+  end
+
+  // While the FSM is halted due to an unhandled 'nak' irq in Host-Mode, this counter can
+  // be used to trigger a timeout which disables Host-Mode and creates a STOP condition to
+  // end the transaction.
+  logic unhandled_nak_cnt_expired;
+  always_ff @ (posedge clk_i or negedge rst_ni) begin : unhandled_nak_cnt_b
+    if (!rst_ni) begin
+      unhandled_nak_cnt <= '0;
+      unhandled_nak_cnt_expired <= 1'b0;
+    end else if (incr_nak_cnt) begin
+      // Increment the counter while the FSM is halted in Idle.
+
+======================================================================
+CITE: module i2c_controller_fsm (4) (rtl/i2c_controller_fsm.sv:200-309)
+TYPE: rtl
+----------------------------------------------------------------------
+// be used to trigger a timeout which disables Host-Mode and creates a STOP condition to
+  // end the transaction.
+  logic unhandled_nak_cnt_expired;
+  always_ff @ (posedge clk_i or negedge rst_ni) begin : unhandled_nak_cnt_b
+    if (!rst_ni) begin
+      unhandled_nak_cnt <= '0;
+      unhandled_nak_cnt_expired <= 1'b0;
+    end else if (incr_nak_cnt) begin
+      // Increment the counter while the FSM is halted in Idle.
+      unhandled_nak_cnt <= unhandled_nak_cnt + 1'b1;
+      if (unhandled_nak_cnt > host_nack_handler_timeout_i) begin
+        unhandled_nak_cnt_expired <= 1'b1;
+      end
+    end else begin
+      unhandled_nak_cnt <= '0;
+      unhandled_nak_cnt_expired <= 1'b0;
+    end
+  end
+
+  assign event_unhandled_nak_timeout_o = unhandled_nak_cnt_expired;
+
+  // Bit index implementation
+  always_ff @ (posedge clk_i or negedge rst_ni) begin : bit_counter
+    if (!rst_ni) begin
+      bit_index <= 3'd7;
+    end else if (bit_clr) begin
+      bit_index <= 3'd7;
+    end else if (bit_decr) begin
+      bit_index <= bit_index - 1'b1;
+    end else begin
+      bit_index <= bit_index;
+    end
+  end
+
+  // Deserializer for a byte read from the bus
+  always_ff @ (posedge clk_i or negedge rst_ni) begin : read_register
+    if (!rst_ni) begin
+      read_byte <= 8'h00;
+    end else if (read_byte_clr) begin
+      read_byte <= 8'h00;
+    end else if (shift_data_en) begin
+      read_byte[7:0] <= {read_byte[6:0], sda_i};  // MSB goes in first
+    end
+  end
+
+  // Number of bytes to read
+  always_comb begin : byte_number
+    if (!fmt_flag_read_bytes_i) byte_num = 9'd0;
+    else if (fmt_byte_i == '0) byte_num = 9'd256;
+    else byte_num = 9'(fmt_byte_i);
+  end
+
+  // Byte index implementation
+  always_ff @ (posedge clk_i or negedge rst_ni) begin : byte_counter
+    if (!rst_ni) begin
+      byte_index <= '0;
+    end else if (byte_clr) begin
+      byte_index <= byte_num;
+    end else if (byte_decr) begin
+      byte_index <= byte_index - 1'b1;
+    end else begin
+      byte_index <= byte_index;
+    end
+  end
+
+  // SDA and SCL at the previous clock edge
+  always_ff @ (posedge clk_i or negedge rst_ni) begin : bus_prev
+    if (!rst_ni) begin
+      scl_i_q <= 1'b1;
+      sda_i_q <= 1'b1;
+    end else begin
+      scl_i_q <= scl_i;
+      sda_i_q <= sda_i;
+    end
+  end
+
+  // SCL going low early is just clock synchronization. SCL switching so fast that the controller
+  // can't even sense its outputs is cause for a bus error.
+  assign event_arbitration_lost_o = event_sda_unstable_o || sda_interference_i ||
+                                    ctrl_symbol_failed;
+
+  // Registers whether a transaction start has been observed.
+  // A transaction start does not include a "restart", but rather
+  // the first start after enabling i2c, or a start observed after a
+  // stop.
+  always_ff @(posedge clk_i or negedge rst_ni) begin
+    if (!rst_ni) begin
+      trans_started <= '0;
+    end else if (trans_started && (!host_enable_i || event_arbitration_lost_o)) begin
+      trans_started <= '0;
+    end else if (log_start) begin
+      trans_started <= 1'b1;
+    end else if (log_stop) begin
+      trans_started <= 1'b0;
+    end
+  end
+
+  always_ff @(posedge clk_i or negedge rst_ni) begin
+    if (!rst_ni) begin
+      pend_restart <= '0;
+    end else if (pend_restart && !host_enable_i) begin
+      pend_restart <= '0;
+    end else if (req_restart) begin
+      pend_restart <= 1'b1;
+    end else if (log_start) begin
+      pend_restart <= '0;
+    end
+  end
+
+  always_ff @(posedge clk_i or negedge rst_ni) begin
+
+======================================================================
+CITE: module i2c_controller_fsm (5) (rtl/i2c_controller_fsm.sv:293-404)
+TYPE: rtl
+----------------------------------------------------------------------
+trans_started <= 1'b0;
+    end
+  end
+
+  always_ff @(posedge clk_i or negedge rst_ni) begin
+    if (!rst_ni) begin
+      pend_restart <= '0;
+    end else if (pend_restart && !host_enable_i) begin
+      pend_restart <= '0;
+    end else if (req_restart) begin
+      pend_restart <= 1'b1;
+    end else if (log_start) begin
+      pend_restart <= '0;
+    end
+  end
+
+  always_ff @(posedge clk_i or negedge rst_ni) begin
+    if (!rst_ni) begin
+      auto_stop_q <= 1'b0;
+    end else begin
+      auto_stop_q <= auto_stop_d;
+    end
+  end
+
+  // State definitions
+  typedef enum logic [4:0] {
+    Idle,
+    ///////////////////////
+    // Host function states
+    ///////////////////////
+    Active, PopFmtFifo,
+    // Host function starts a transaction
+    SetupStart, HoldStart, ClockStart,
+    // Host function stops a transaction
+    SetupStop, HoldStop, ClockStop,
+    // Host function transmits a bit to the external target
+    ClockLow, ClockPulse, HoldBit,
+    // Host function receives an ack from the external target
+    ClockLowAck, ClockPulseAck, HoldDevAck,
+    // Host function reads a bit from the external target
+    ReadClockLow, ReadClockPulse, ReadHoldBit,
+    // Host function transmits an ack to the external target
+    HostClockLowAck, HostClockPulseAck, HostHoldBitAck
+  } state_e;
+
+  state_e state_q, state_d;
+
+
+  // Increment the NACK timeout count if the controller is halted in Idle and
+  // the timeout hasn't yet occurred.
+  assign incr_nak_cnt = unhandled_unexp_nak_i && host_enable_i && (state_q == Idle) &&
+                        host_nack_handler_timeout_en_i && !unhandled_nak_timeout_i;
+
+  // Outputs for each state
+  always_comb begin : state_outputs
+    host_idle_o = 1'b1;
+    sda_d = 1'b1;
+    scl_d = 1'b1;
+    transmitting_o = 1'b0;
+    log_start = 1'b0;
+    log_stop = 1'b0;
+    fmt_fifo_rready_o = 1'b0;
+    rx_fifo_wvalid_o = 1'b0;
+    rx_fifo_wdata_o = RX_FIFO_WIDTH'(0);
+    event_nak_o = 1'b0;
+    event_scl_interference_o = 1'b0;
+    ctrl_symbol_failed = 1'b0;
+    event_sda_unstable_o = 1'b0;
+    event_cmd_complete_o = 1'b0;
+    stretch_en = 1'b0;
+    unique case (state_q)
+      // Idle: initial state, SDA is released (high), SCL is released if the
+      // bus is idle. Otherwise, if no STOP condition has been sent yet,
+      // continue pulling SCL low in host mode.
+      Idle : begin
+        sda_d = 1'b1;
+        if (trans_started) begin
+          host_idle_o = 1'b0;
+          scl_d = 1'b0;
+        end else begin
+          host_idle_o = 1'b1;
+          scl_d = 1'b1;
+        end
+      end
+
+      ///////////////
+      // HOST MODE //
+      ///////////////
+
+      // SetupStart: SDA and SCL are released
+      SetupStart : begin
+        host_idle_o = 1'b0;
+        sda_d = 1'b1;
+        scl_d = 1'b1;
+        transmitting_o = 1'b1;
+        // If this is a restart, SCL was last low, and a target could be stretching the clock.
+        stretch_en = trans_started;
+        if (trans_started && !scl_i && scl_i_q) begin
+          // If this is a repeated Start, an early clock prevents issuing the symbol. If it's not
+          // a repeated start, the FSM will just go back to Idle and wait for the bus to go free
+          // again.
+          ctrl_symbol_failed = 1'b1;
+        end else if (tcount_q == 16'd1) begin
+          log_start = 1'b1;
+          event_cmd_complete_o = pend_restart;
+        end
+      end
+      // HoldStart: SDA is pulled low, SCL is released
+      HoldStart : begin
+        host_idle_o = 1'b0;
+        sda_d = 1'b0;
+        scl_d = 1'b1;
+
+======================================================================
+CITE: module i2c_controller_fsm (8) (rtl/i2c_controller_fsm.sv:584-670)
+TYPE: rtl
+----------------------------------------------------------------------
+host_idle_o = 1'b1;
+        sda_d = 1'b1;
+        scl_d = 1'b1;
+        transmitting_o = 1'b0;
+        log_start = 1'b0;
+        log_stop = 1'b0;
+        event_scl_interference_o = 1'b0;
+        ctrl_symbol_failed = 1'b0;
+        fmt_fifo_rready_o = 1'b0;
+        rx_fifo_wvalid_o = 1'b0;
+        rx_fifo_wdata_o = RX_FIFO_WIDTH'(0);
+        event_nak_o = 1'b0;
+        event_sda_unstable_o = 1'b0;
+        event_cmd_complete_o = 1'b0;
+      end
+    endcase // unique case (state_q)
+  end
+
+  // Conditional state transition
+  always_comb begin : state_functions
+    state_d = state_q;
+    load_tcount = 1'b0;
+    tcount_sel = tNoDelay;
+    bit_decr = 1'b0;
+    bit_clr = 1'b0;
+    byte_decr = 1'b0;
+    byte_clr = 1'b0;
+    read_byte_clr = 1'b0;
+    shift_data_en = 1'b0;
+    req_restart = 1'b0;
+    auto_stop_d = auto_stop_q;
+
+    unique case (state_q)
+      // Idle: initial state, SDA is released (high), and SCL is released if there is no ongoing
+      // transaction.
+      Idle : begin
+        if (host_enable_i) begin
+          if (unhandled_unexp_nak_i || unhandled_nak_timeout_i || halt_controller_i) begin
+            // If we are awaiting software to handle an unexpected NACK, halt the FSM here.
+            // The current transaction does not end, and SCL remains in its current state.
+            // Software typically should handle an unexpected NACK by either disabling the
+            // controller (causing host_enable_i to fall) or by the following sequence:
+            //   1. Clear and/or populate the FMT FIFO.
+            //   2. Clear CONTROLLER_EVENTS.NACK
+            // Note that if the timeout feature is enabled, the controller will be forced to
+            // issue a Stop if software takes too long to address the NACK. A short timeout
+            // could also be used to automatically issue a Stop whenever an unexpected NACK
+            // occurs.
+            // Note that we may also halt here on a bus timeout or if arbitration was lost, so
+            // software may fix up the FIFOs before beginning a new transaction.
+            if (trans_started && unhandled_nak_cnt_expired) begin
+              // If our timeout counter expires, generate a STOP condition automatically.
+              auto_stop_d = 1'b1;
+              state_d = ClockStop;
+              load_tcount = 1'b1;
+              tcount_sel = tClockStop;
+            end
+          end else if (fmt_fifo_rvalid_i) begin
+            if (trans_started || bus_free_i) begin
+              state_d = Active;
+            end
+          end
+        end else if (trans_started && !host_enable_i) begin
+            auto_stop_d = 1'b1;
+            state_d = ClockStop;
+            load_tcount = 1'b1;
+            tcount_sel = tClockStop;
+        end
+      end
+
+      ///////////////
+      // HOST MODE //
+      ///////////////
+
+      // SetupStart: SDA and SCL are released
+      SetupStart : begin
+        if (!trans_started && !scl_i) begin
+          // This was the start of a transaction, but another device beat us to access. Go back to
+          // Idle, and wait for the next turn.
+          state_d = Idle;
+        end else if (trans_started && !scl_i && !scl_i_q && stretch_predict_cnt_expired) begin
+          // Saw stretching. Remain in this state and don't count down until we see SCL high.
+          state_d = SetupStart;
+          load_tcount = 1'b1;
+          // This double-counts the rise time, unfortunately.
+          tcount_sel = tSetupStart;
+        end else if (trans_started && !scl_i && scl_i_q) begin
+
+======================================================================
+CITE: Theory of Operation > Functional Description > Controller Module (1) (doc/theory_of_operation.md:40-79)
+TYPE: spec
+----------------------------------------------------------------------
+### Controller Module
+
+The Controller Module implements all mandatory controller features of the I<sup>2</sup>C protocol for multi-controller configurations, including clock synchronization and bus arbitration.
+It also implements support for handling clock stretching.
+
+The state-machine-controlled Controller Module allows for higher-speed operation with less frequent software interaction.
+In this module, the I2C pins are controlled by the state machine, which in turn is controlled by a sequence of formatting indicators.
+These indicators determine:
+
+- The sequence of bytes which should be transmitted on the SDA and SCL pins.
+- The periods between transmitted bytes when the state-machine should stop transmission and instead read back a fixed number of bytes.
+- Which bytes should be preceded by a START symbol.
+- Which bytes should be followed by a STOP symbol.
+
+The format indicator consists of 13-bits.
+That is of one single format byte (entered into the format FIFO through [`FDATA.FBYTE`](registers.md#fdata)), and five 1-bit flags (entered into the format FIFO through registers [`FDATA.READB`](registers.md#fdata), [`FDATA.RCONT`](registers.md#fdata), [`FDATA.START`](registers.md#fdata), [`FDATA.STOP`](registers.md#fdata) and [`FDATA.NAKOK`](registers.md#fdata))
+
+The I2C Control Module reads each format indicator from the head of FMT_FIFO and processes them in turn.
+If none of the flags are set for the format indicator, the I2C FSM simply transmits the format byte onto the SCL and SDA pins according to the specification, waits for acknowledgement, and then proceeds to the next format indicator.
+The format flags modulate the behavior as follows:
+
+- READB (corresponds to [`FDATA.READB`](registers.md#fdata)):
+Signifies the format byte ([`FDATA.FBYTE`](registers.md#fdata)) should be treated as an unsigned number, R, and prompts the state machine to read R bytes from the target device.
+Bytes read from the bus are inserted into the RX FIFO where they can be accessed by software.
+A value of 0 is treated as a read of 256 bytes.
+To read a larger byte stream, multiple 256-byte reads can be chained together using the RCONT flag.
+- RCONT (corresponds to FIFO inputs [`FDATA.RCONT`](registers.md#fdata), only used with READB):
+    - If RCONT is set, the format byte represents part of a longer sequence of reads, allowing for reads to be chained indefinitely.
+    - The RCONT flag indicates the final byte returned with the current read should be responded to with an ACK, allowing the target to continue sending data.
+    (Note that the first R-1 bytes read will still be acknowledged regardless of whether RCONT is asserted or not.)
+- START (corresponds to [`FDATA.START`](registers.md#fdata), Ignored when used with READB):
+Issue a START condition before transmitting the format byte on the bus.
+This flag may also be used to issue a repeated start condition.
+- STOP (corresponds to [`FDATA.STOP`](registers.md#fdata)):
+Issue a STOP signal after processing this current entry in the FMT FIFO.
+Note that this flag is not compatible with (READB & RCONT), and will cause bus conflicts.
+- NAKOK (corresponds to [`FDATA.NAKOK`](registers.md#fdata), Not compatible with READB):
+Typically every byte transmitted must also receive an ACK signal, and the IP will raise an exception if no ACK is received.
+However, there are some I<sup>2</sup>C commands which do not require an ACK.
+In those cases this flag should be asserted with FBYTE indicating no ACK is expected and no interrupt should be raised if the ACK is not received.
+
+======================================================================
+CITE: Theory of Operation > Functional Description > Controller Module > Controller NACK Handling (doc/theory_of_operation.md:88-110)
+TYPE: spec
+----------------------------------------------------------------------
+#### Controller NACK Handling
+
+If the Controller Module transmits a byte and the 9th bit is a NACK from the Target/Bus, the `controller_halt` interrupt is usually asserted (modulo the effect of [`FDATA.NAKOK`](registers.md#fdata)).
+If the `controller_halt` interrupt is asserted, the Controller FSM will halt until the interrupt condition has been cleared in the [`CONTROLLER_EVENTS.NACK`](registers.md#controller_events) register.
+Software will likely want to do one of two things in handling this irq:
+1. End the current transaction by setting [`CTRL.ENABLEHOST`](registers.md#ctrl) to `1'b0`, and clear the FIFOs to be ready to begin a new transaction.
+2. Clear the FIFOs, then begin a new transfer without ending the transaction by adding new FDATA indicators to the FMTFIFO.
+   In this case, the first entry written to the FMTFIFO should have [`FDATA.START`](registers.md#fdata) set to `1'b1` to create a repeated start condition.
+
+Software should then clear the [`CONTROLLER_EVENTS.NACK`](registers.md#controller_events) to proceed with the next operation.
+The `controller_halt` interrupt is a CIP status type, so it doesn't clear by writing to the [`INTR_STATE.CONTROLLER_HALT`](registers.md#intr_state) bit.
+Instead, the `CONTROLLER_EVENTS` CSR tracks the contributing events, and all must be cleared for the interrupt to de-assert.
+
+The Halt-on-NACK behaviour may be problematic if SW is not responsive, so there is a timeout mechanism that can automatically end the transaction by creating a STOP condition and returning to halt in an idle state.
+This is configured using the [`HOST_NACK_HANDLER_TIMEOUT`](registers.md#host_nack_handler_timeout) CSR, which allows software to configure the delay before hardware will terminate the transaction.
+When the timeout occurs, the [`CONTROLLER_EVENTS.UNHANDLED_NACK_TIMEOUT`] bit will set, and this condition will also cause the `controller_halt` interrupt to assert (or remain asserted).
+Like the original NACK event, the timeout bit will cause the Controller Module to remain halted until it is cleared.
+To continue with a new transaction, software should ensure that the `controller_halt` interrupt has been handled, with all contributing event bits cleared.
+
+When the FSM first halts due to an unexpected NACK, there is still an ongoing transaction.
+The Controller Module stops immediately following the (N)ACK bit's hold time after the SCL falling edge, and SCL remains asserted low.
+If a NACK handling timeout occurs or [`CTRL.ENABLEHOST`] is cleared, then the FSM will halt again after the STOP condition is sent.
+The STOP condition terminates the transaction, leaving the FSM halted in the "bus idle" state, with SDA and SCL released.
+
+======================================================================
+CITE: module i2c_bind (dv/sva/i2c_bind.sv:4-32)
+TYPE: testbench
+----------------------------------------------------------------------
+module i2c_bind;
+
+  bind i2c tlul_assert #(
+    .EndpointType("Device")
+  ) tlul_assert_device (
+    .clk_i,
+    .rst_ni,
+    .h2d  (tl_i),
+    .d2h  (tl_o)
+  );
+
+  bind i2c i2c_csr_assert_fpv i2c_csr_assert (
+    .clk_i,
+    .rst_ni,
+    .h2d    (tl_i),
+    .d2h    (tl_o)
+  );
+
+  bind i2c i2c_protocol_cov u_i2c_protocol_cov(
+    .clk (clk_i),
+    .rst_n (rst_ni),
+    .scl (cio_scl_i),
+    .sda (cio_sda_i),
+    .intr_cmd_complete (intr_cmd_complete_o),
+    .intr_tx_stretch   (intr_tx_stretch_o)
+  );
+
+endmodule
+
+======================================================================
+CITE: module tb (1) (dv/tb/tb.sv:5-122)
+TYPE: testbench
+----------------------------------------------------------------------
+module tb;
+  // dep packages
+  import uvm_pkg::*;
+  import dv_utils_pkg::*;
+  import i2c_env_pkg::*;
+  import i2c_test_pkg::*;
+  import top_racl_pkg::*;
+
+  // macro includes
+  `include "uvm_macros.svh"
+  `include "dv_macros.svh"
+
+  wire clk, rst_n;
+  wire intr_fmt_threshold;
+  wire intr_rx_threshold;
+  wire intr_acq_threshold;
+  wire intr_rx_overflow;
+  wire intr_controller_halt;
+  wire intr_scl_interference;
+  wire intr_sda_interference;
+  wire intr_stretch_timeout;
+  wire intr_sda_unstable;
+  wire intr_cmd_complete;
+  wire intr_tx_stretch;
+  wire intr_tx_threshold;
+  wire intr_acq_stretch;
+  wire intr_unexp_stop;
+  wire intr_host_timeout;
+  wire [NUM_MAX_INTERRUPTS-1:0] interrupts;
+
+  wire cio_scl;
+  wire cio_sda;
+  wire cio_scl_en;
+  wire cio_sda_en;
+
+  racl_policy_vec_t racl_policies;
+  assign racl_policies = 0; // Not currently used
+
+  // interfaces
+  clk_rst_if clk_rst_if(.clk(clk), .rst_n(rst_n));
+  pins_if #(NUM_MAX_INTERRUPTS) intr_if(interrupts);
+
+  tl_if tl_if(.clk(clk), .rst_n(rst_n));
+
+  wire scl, sda;
+  i2c_if i2c_if(
+    .clk_i(clk),
+    .rst_ni(rst_n),
+    .scl_io(scl),
+    .sda_io(sda)
+  );
+
+  `ifndef I2C_HIER
+    `define I2C_HIER tb.dut.i2c_core
+  `endif
+
+  // Model PAD behavior
+  i2c_port_conv i2c_port_conv (
+    .scl_oe_i(cio_scl_en),
+    .sda_oe_i(cio_sda_en),
+    .scl_o(cio_scl),
+    .sda_o(cio_sda),
+    .scl_io(scl),
+    .sda_io(sda)
+  );
+
+  // Model external pull-up resistor
+  assign (weak0, weak1) scl = 1'b1;
+  assign (weak0, weak1) sda = 1'b1;
+
+  // clk and rst_n is used for alert_if in `DV_ALERT_IF_CONNECT
+  `DV_ALERT_IF_CONNECT()
+
+  // dut
+  i2c dut (
+    .clk_i                   (clk        ),
+    .rst_ni                  (rst_n      ),
+    .ram_cfg_i               (prim_ram_1p_pkg::RAM_1P_CFG_REQ_DEFAULT),
+    .ram_cfg_o               (                                       ),
+
+    .tl_i                    (tl_if.h2d  ),
+    .tl_o                    (tl_if.d2h  ),
+
+    .alert_rx_i              (alert_rx   ),
+    .alert_tx_o              (alert_tx   ),
+
+    .racl_policies_i         (racl_policies),
+    .racl_error_o            (             ),
+
+    .cio_scl_i               (cio_scl               ),
+    .cio_scl_o               (/*hardcoded to 0*/    ),
+    .cio_scl_en_o            (cio_scl_en            ),
+    .cio_sda_i               (cio_sda               ),
+    .cio_sda_o               (/*hardcoded to 0*/    ),
+    .cio_sda_en_o            (cio_sda_en            ),
+    .lsio_trigger_o          (                      ),
+
+    .intr_fmt_threshold_o    (intr_fmt_threshold    ),
+    .intr_rx_threshold_o     (intr_rx_threshold     ),
+    .intr_acq_threshold_o    (intr_acq_threshold    ),
+    .intr_rx_overflow_o      (intr_rx_overflow      ),
+    .intr_controller_halt_o  (intr_controller_halt  ),
+    .intr_scl_interference_o (intr_scl_interference ),
+    .intr_sda_interference_o (intr_sda_interference ),
+    .intr_stretch_timeout_o  (intr_stretch_timeout  ),
+    .intr_sda_unstable_o     (intr_sda_unstable     ),
+    .intr_cmd_complete_o     (intr_cmd_complete     ),
+    .intr_tx_stretch_o       (intr_tx_stretch       ),
+    .intr_tx_threshold_o     (intr_tx_threshold     ),
+    .intr_acq_stretch_o      (intr_acq_stretch      ),
+    .intr_unexp_stop_o       (intr_unexp_stop       ),
+    .intr_host_timeout_o     (intr_host_timeout     )
+  );
+
+  // interrupt
+  assign interrupts[FmtThreshold]   = intr_fmt_threshold;
+  assign interrupts[RxThreshold]    = intr_rx_threshold;
+  assign interrupts[AcqThreshold]   = intr_acq_threshold;
+
+======================================================================
+CITE: i2c_testplan (9) (data/i2c_testplan.hjson:620-673)
+TYPE: spec
+----------------------------------------------------------------------
+- Upon halting in response to observing a NACK, the CONTROLLER_EVENTS.NACK bit is set,
+                and the 'controller_halt' interrupt is asserted.
+              - Software clearing (W1C) the CONTROLLER_EVENTS CSR also deasserts the 'controller_halt'
+                interrupt, and allows the FSM to continue the transfer.
+              - Upon continuation, the next entry from the FMTFIFO is popped.
+              - If the HOST_NACK_HANDLER_TIMEOUT is enabled and expires while awaiting 'controller_halt' to
+                be handled by software, hardware will automatically end the transaction, sending a Stop
+                condition and transitioning the bus to Idle.
+                - If the transaction ends due to this timeout, the CONTROLLER_EVENTS.UNHANDLED_NACK_TIMEOUT
+                  bit is set to alert software.
+
+            Stimulus
+              - Configure DUT/Agent to Host/Target mode respectively.
+              - Stimulate transactions, and randomly allow the Target to NACK.
+              - Randomize the HOST_NACK_HANDLER_TIMEOUT / 'controller_halt' handler latency, to allow
+                the timeout behaviour to trigger.
+              - Software should randomly disable the HOST_NACK_HANDLER_TIMEOUT mid-stretch, to disable
+                the automatic stop generation.
+
+            Checking:
+              - Data validity continues to match expectation when software uses the 'controller_halt'
+                interrupt to change up the dataflow.
+              - During halt, the bus should have SCL asserted, SDA released.
+              - If the 'controller_halt' interrupt is unhandled, after the HOST_NACK_HANDLER_TIMEOUT delay
+                the Controller FSM should be observed returning to Idle, and a Stop condition should have
+                been generated to end the active transaction.
+              - Check that the CONTROLLER_EVENTS.UNHANDLED_NACK_TIMEOUT bit is set when the timeout is
+                reached.
+            '''
+      stage: V2
+      tests: ["i2c_host_may_nack"]
+    }
+    {
+      name: target_mode_n_byte_ack_control
+      desc: '''
+            Test the (Target-Mode) N-Byte ACK control mode
+            When this mode is enabled, we should expect:
+            - So long as there is space in the ACQ_FIFO, write data bytes will be ACK'd if the
+              auto-decremeting ACK Counter (TARGET_ACK_CTRL.NBYTES) contains a positive value.
+            - If the Auto ACK Counter is zero, the clock is stretched up to the timeout configured in
+              TARGET_TIMEOUT_CTRL, if the timeout is enabled. If the timeout is reached (or is configured
+              to zero), the pending write byte is NACK'd immediately.
+            - While stretching, writes that set TARGET_ACK_CTRL.NACK cause the pending write byte to
+              be NACK'd immediately.
+            - While stretching, the pending write byte is visible in ACQ_FIFO_NEXT_DATA.
+            - While stretching, writing a positive integer to the Auto ACK Counter causes the transfer
+              to continue, ACK'ing the pending data byte.
+
+            Stimulus
+            - Configure DUT/Agent to Target/Controller mode respectively, enable ACK control mode by
+              setting CTRL.ACK_CTRL_EN to 1.
+            - Generate write transfers, and allow the ACK Counter to reach 0 / timeout on stretch.
+            - While stretching, sometimes write to the TARGET_ACK_CTRL.NACK bit to NACK immediately.
+            - While stretching, sometimes write a new value to the ACK Counter to continue ACK'ing
+
+======================================================================
+CITE: i2c_testplan (8) (data/i2c_testplan.hjson:565-624)
+TYPE: spec
+----------------------------------------------------------------------
+- Ensure that the TARGET_EVENTS.TX_PENDING bit goes high for new reads when the
+                TX_STRETCH_CTRL feature is enabled.
+              - Ensure that the target holds SCL low and does not continue the transfer until the
+                TARGET_EVENTS.TX_PENDING bit has cleared.
+            '''
+      stage: V2
+      tests: ["i2c_target_tx_stretch_ctrl"]
+    }
+    {
+      name: target_mode_nack_generation
+      desc: '''
+            Test Target-Mode automatic NACK generation, particularly around hardware features
+            such as:
+              - NACK when ACQFIFO is full.
+              - NACK when TARGET_TIMEOUT_CTRL threshold has elapsed.
+                - The timeout is measured against the cumulative stretching time within a single
+                  transaction. This accumulation resets at the end of the current transaction.
+                - All further bytes are NACK'd unconditionally, awaiting the end of the transaction.
+              - ACQDATA.{NACK,NACKSTART,NACKSTOP} is correctly recorded in the ACQFIFO.
+              - TARGET_NACK_COUNT recording the number of NACK'd bytes.
+              - NACK on address-byte from stretch-timeout (CTRL.NACK_ADDR_AFTER_TIMEOUT)
+
+            Stimulus
+              - Configure DUT/Agent to Target/Host mode respectively.
+              - Elicit clock stretching by
+                - Allowing the ACQFIFO to become full
+                - (reads) starving the TXFIFO for data
+              - Only read the ACQFIFO when it is full, possibly adding extra delays so
+                that new transactions while full will be automatically NACK'd
+
+            Checking:
+              - Check *all* bytes are NACK'd when the ACQFIFO is full.
+                - Address bytes are an exception, as they may/may not be be NACK'd depending
+                  on the configuration of CTRL.NACK_ADDR_AFTER_TIMEOUT.
+              - Check that NACKs are generated when the clock is stretched past the threshold
+                configured in TARGET_TIMEOUT_CTRL.
+                - Check that ACQDATA.NACK_STOP is set in this case.
+              - Check that ACQDATA.{NACK,NACKSTART} are set correctly when automatic NACKs have
+                space to add a new entry to the ACQFIFO.
+              - Check that ACQDATA.ABYTE contains the NACKd byte when automatic NACKs have space
+                to add a new entry to the ACQFIFO.
+              - Readback TARGET_NACK_COUNT to check that number of NACK'd bytes matches the
+                number observed by the Agent.
+            '''
+      stage: V2
+      tests: ["i2c_target_nack_acqfull", "i2c_target_nack_acqfull_addr", "i2c_target_nack_txstretch"]
+    }
+    {
+      name: host_mode_halt_on_nak
+      desc: '''
+            Test that the Halt-on-NACK feature operates correctly. This functionality is in-effect
+            when a Target NACKs a byte during a DUT-Controller Write Transfer, and the Byte-Formatted
+            FSM halts awaiting software to intervene.
+              - The active transaction should be halted whenever a NACK is observed (except if the
+                FMTFIFO entry had the NAKOK bit set).
+              - Upon halting in response to observing a NACK, the CONTROLLER_EVENTS.NACK bit is set,
+                and the 'controller_halt' interrupt is asserted.
+              - Software clearing (W1C) the CONTROLLER_EVENTS CSR also deasserts the 'controller_halt'
+                interrupt, and allows the FSM to continue the transfer.
+              - Upon continuation, the next entry from the FMTFIFO is popped.
+
+======================================================================
+CITE: Theory of Operation > Functional Description > Interrupts > Controller Module (1) (doc/theory_of_operation.md:360-399)
+TYPE: spec
+----------------------------------------------------------------------
+#### Controller Module
+Whenever the RX FIFO exceeds the designated number of entries, the interrupt `rx_threshold` is asserted to inform firmware.
+Firmware can configure the threshold value via the register [`HOST_FIFO_CONFIG.RX_THRESH`](registers.md#host_fifo_config).
+
+Whilst the FMT FIFO level lies below a designated number of entries, the `fmt_threshold` interrupt is asserted.
+Firmware can configure the threshold value via the register [`HOST_FIFO_CONFIG.FMT_THRESH`](registers.md#host_fifo_config).
+
+If the RX FIFO receives an additional write request when its FIFO is full, the interrupt `rx_overflow` is asserted and the character is dropped.
+
+If the module transmits a byte and the 9th bit is a NACK from the Target/Bus, the `controller_halt` interrupt is usually asserted (modulo the effect of [`FDATA.NAKOK`](registers.md#fdata)).
+If the `controller_halt` interrupt is asserted, the Controller Module FSM will halt until the interrupt has been acknowledged.
+See [the Controller NACK handling section](#controller-nack-handling) above for more details on this behaviour.
+In addition, the interrupt will be asserted if any of the other halt-causing events occur, such as a bus timeout or a loss of arbitration.
+This interrupt is a status type that requires clearing all triggering event latches before it will deassert.
+
+When the Controller Module is actively transmitting, the `scl_interference` or `sda_interference` interrupts will be asserted if the IP identifies that some other device (controller or target) on the bus is forcing either signal low and interfering with the transmission.
+It should be noted that the `scl_interference` interrupt is not raised in the case when the target device is stretching the clock.
+However, it may be raised if the target allows SCL to go high and then pulls SCL down before the end of the current clock cycle.
+The `scl_interference` interrupt should be masked in multi-controller environments, since clock synchronization between controllers can trigger its assertion.
+
+The `sda_interference` interrupt is raised whenever the Controller Module detects that another device is pulling SDA low while the Controller Module is trying to transmit logic high.
+
+On the other hand, it is legal for a target device to assert SCL low for clock stretching purposes.
+With clock stretching, the target can delay the start of the following SCL pulse by holding SCL low between clock pulses.
+However the target device must assert SCL low before the start of the SCL pulse.
+If SCL is pulled low during an SCL pulse which has already started, this interruption of the SCL pulse will be registered as an exception by the I2C core, which will then assert the `scl_interference` interrupt.
+
+```wavejson
+{signal: [
+  {name: 'Clock', wave: 'p.....|.......|......'},
+  {name: 'SCL Controller Driver', wave: '0.z..0|.z....0|..z.x.'},
+  {name: 'SCL Target Driver', wave: 'z.....|0..z...|...0..'},
+  {name: 'SCL bus', wave: '0.u..0|...u..0|..u0..'},
+  {name: 'scl_interference', wave: '0.....|.......|....1.'},
+],
+  head: {text: 'SCL pulses: Normal SCL pulse (Cycle 3),  SCL pulse with clock stretching (cycle 11), and SCL interference (interrupted SCL pulse)',tick:1}}
+```
+
+
+Though normal clock stretching does not count as SCL interference, if the module detects that a target device has held SCL low and stretched any given SCL cycle for more than [`TIMEOUT_CTRL.VAL`](registers.md#timeout_ctrl) clock ticks this will cause the stretch timeout interrupt to be asserted.
+
+======================================================================
+CITE: module i2c_bus_monitor (2) (rtl/i2c_bus_monitor.sv:87-180)
+TYPE: rtl
+----------------------------------------------------------------------
+ctrl_det_count <= ctrl_det_count + 1'b1;
+    end
+  end
+
+  always_ff @(posedge clk_i or negedge rst_ni) begin
+    if (!rst_ni) begin
+      start_det_pending <= 1'b0;
+    end else if (start_det_trigger) begin
+      start_det_pending <= 1'b1;
+    end else if (!monitor_enable || !scl_i || start_det || stop_det_trigger) begin
+      start_det_pending <= 1'b0;
+    end
+  end
+
+  always_ff @(posedge clk_i or negedge rst_ni) begin
+    if (!rst_ni) begin
+      stop_det_pending <= 1'b0;
+    end else if (stop_det_trigger) begin
+      stop_det_pending <= 1'b1;
+    end else if (!monitor_enable || !scl_i || stop_det || start_det_trigger) begin
+      stop_det_pending <= 1'b0;
+    end
+  end
+
+  // (Repeated) Start condition detection by target
+  assign start_det_trigger = monitor_enable && (scl_i_q && scl_i) & (sda_i_q && !sda_i);
+  assign start_det = monitor_enable && start_det_pending && (ctrl_det_count >= 14'(thd_dat_i));
+  assign start_detect_o = start_det;
+
+  // Stop condition detection by target
+  assign stop_det_trigger = monitor_enable && (scl_i_q && scl_i) & (!sda_i_q && sda_i);
+  assign stop_det = monitor_enable && stop_det_pending && (ctrl_det_count >= 14'(thd_dat_i));
+  assign stop_detect_o = stop_det;
+
+  //
+  // Bus timeout logic
+  //
+
+  // Detection of bus in a released state.
+  logic bus_idling;
+  assign bus_idling = scl_i && (sda_i == sda_i_q);
+
+  logic [29:0] bus_release_cnt, bus_release_cnt_sel;
+  logic bus_release_cnt_load, bus_release_cnt_dec;
+
+  // bus_inactive_timeout_det is only high for the case where the bus release
+  // counter reaches zero for bus idling, not the wait after a Stop condition.
+  logic bus_inactive_timeout_det;
+
+  logic bus_inactive_timeout_en;
+  assign bus_inactive_timeout_en = (bus_inactive_timeout_i > '0);
+
+  // bus_active_timeout latches high when SCL has been held low for too long.
+  // This can be done intentionally or unintentionally, as the response for
+  // target devices should be to abort the current transaction and release any
+  // hold on the bus. Note that the bus doesn't immediately transition to
+  // "free" status, since the controller can continue holding SCL low for some
+  // time.
+  logic bus_active_timeout_det_d, bus_active_timeout_det_q;
+  always_ff @(posedge clk_i or negedge rst_ni) begin
+    if (!rst_ni) begin
+      bus_active_timeout_det_q <= 1'b0;
+    end else begin
+      bus_active_timeout_det_q <= bus_active_timeout_det_d;
+    end
+  end
+
+  // Bus release counter.
+  // Together with the FSM below, this counter detects bus timeouts and the end
+  // of the bus free time following a Stop condition.
+  always_ff @ (posedge clk_i or negedge rst_ni) begin : bus_idle
+    if (!rst_ni) begin
+      bus_release_cnt <= '0;
+    end else if (monitor_enable && !monitor_enable_q) begin
+      // The rising edge of monitor enable resets the counter for
+      // multi-controller mode.
+      if (multi_controller_enable_i) begin
+        // For the multi-controller case, wait until the bus isn't busy before
+        // transmitting.
+        bus_release_cnt <= 30'(bus_inactive_timeout_i);
+      end
+    end else if (bus_release_cnt_load) begin
+      bus_release_cnt <= bus_release_cnt_sel;
+    end else if (bus_release_cnt_dec && (bus_release_cnt != '0)) begin
+      bus_release_cnt <= bus_release_cnt - 1'b1;
+    end
+  end
+
+  typedef enum logic [1:0] {
+    // Bus is currently free. Can transmit.
+    StBusFree,
+    // Bus is busy and not held with SCL high.
+    StBusBusyLow,
+    // Bus is currently busy, but SCL is held high.
+
+======================================================================
+CITE: Registers > CTRL > CTRL . MULTI_CONTROLLER_MONITOR_EN (doc/registers.md:184-197)
+TYPE: spec
+----------------------------------------------------------------------
+### CTRL . MULTI_CONTROLLER_MONITOR_EN
+Enable the bus monitor in multi-controller mode.
+
+If a 0->1 transition happens while [`CTRL.ENABLEHOST`](#ctrl) and [`CTRL.ENABLETARGET`](#ctrl) are both 0, the bus monitor will enable and begin in the "bus busy" state.
+To transition to a bus free state, [`HOST_TIMEOUT_CTRL`](#host_timeout_ctrl) must be nonzero, so the bus monitor may count out idle cycles to confirm the freedom to transmit.
+In addition, the bus monitor will track whether the bus is free based on the enabled timeouts and detected Stop symbols.
+For multi-controller mode, ensure [`CTRL.MULTI_CONTROLLER_MONITOR_EN`](#ctrl) becomes 1 no later than [`CTRL.ENABLEHOST`](#ctrl) or [`CTRL.ENABLETARGET.`](#ctrl)
+This bit can be set at the same time as either or both of the other two, though.
+
+Note that if [`CTRL.MULTI_CONTROLLER_MONITOR_EN`](#ctrl) is set after [`CTRL.ENABLEHOST`](#ctrl) or [`CTRL.ENABLETARGET`](#ctrl), the bus monitor will begin in the "bus free" state instead.
+This would violate the proper protocol for a controller to join a multi-controller environment.
+However, if this controller is known to be the first to join, this ordering will enable skipping the idle wait.
+
+When 0, the bus monitor will report that the bus is always free, so the controller FSM is never blocked from transmitting.
+
+======================================================================
+CITE: file i2c_glitch_vseq (1) (dv/env/seq_lib/i2c_glitch_vseq.sv:1-71)
+TYPE: testbench
+----------------------------------------------------------------------
+// Copyright lowRISC contributors (OpenTitan project).
+// Licensed under the Apache License, Version 2.0, see LICENSE for details.
+// SPDX-License-Identifier: Apache-2.0
+
+// Sequence that forces internal variables, triggering internal FSM state transition to
+// AcquireStart or Idle states
+// Check if the state transitions are as expected
+// Check if DUT is behaving as expected after glitch using a basic transaction
+class i2c_glitch_vseq extends i2c_target_smoke_vseq;
+
+  `uvm_object_utils(i2c_glitch_vseq)
+  `uvm_object_new
+  // Number of cycles sequence wait before all of the address states are executed
+  parameter uint ADDR_STATE_WAIT_TIMEOUT_CYCLES = 20;
+  // Number of cycles sequence wait before all of the write states are executed
+  parameter uint WRITE_STATE_WAIT_TIMEOUT_CYCLES = 40;
+  // Number of cycles sequence wait before all of the read states are executed
+  parameter uint READ_STATE_WAIT_TIMEOUT_CYCLES = 40;
+  // Period of SCL clock depending on timing parameters
+  uint scl_period;
+
+  // Variable used to detect start internally
+  string start_detected_path = "tb.dut.i2c_core.u_i2c_bus_monitor.start_det";
+  // Variable used to detect Stop internally
+  string stop_detected_path = "tb.dut.i2c_core.u_i2c_bus_monitor.stop_det";
+  // Internal FSM variable
+  string fsm_state_path = "tb.dut.i2c_core.u_i2c_target_fsm.state_q";
+
+  // State definitions
+  typedef enum logic [5:0] {
+    Idle,
+
+    /////////////////////////
+    // Target function states
+    /////////////////////////
+
+    // Target function receives start and address from external host
+    AcquireStart, AddrRead,
+    // Target function acknowledges the address and returns an ack to external host
+    AddrAckWait, AddrAckSetup, AddrAckPulse, AddrAckHold,
+    // Target function sends read data to external host-receiver
+    TransmitWait, TransmitSetup, TransmitPulse, TransmitHold,
+    // Target function receives ack from external host
+    TransmitAck, TransmitAckPulse, WaitForStop,
+    // Target function receives write data from the external host
+    AcquireByte,
+    // Target function sends ack to external host
+    AcquireAckWait, AcquireAckSetup, AcquireAckPulse, AcquireAckHold,
+    // Target function clock stretch handling.
+    StretchAddrAck, StretchAddrAckSetup, StretchAddr,
+    StretchTx, StretchTxSetup,
+    StretchAcqFull, StretchAcqSetup
+  } state_e;
+
+  // initialize the states in which glitch is to be introduced
+  // Ignore state transitions covered in other testcases
+  // WaitForStop -> Idle and WaitForStop -> AcquireStart
+  // TransmitAckPulse -> Idle and TransmitAckPulse -> AcquireStart
+  // AcquireByte -> Idle and AcquireByte -> AcquireStart
+  // StretchAcqSetup, StretchAddrAck, and StretchAddrAckSetup are also invalid start states, as a
+  // control symbol is impossible in these states.
+  state_e read_states[]  = '{TransmitWait, TransmitSetup, TransmitPulse, TransmitHold, TransmitAck,
+                            TransmitAckPulse, StretchTx, StretchTxSetup};
+  state_e write_states[] = '{AcquireAckWait, AcquireAckSetup, AcquireAckPulse, AcquireAckHold,
+                             StretchAcqFull};
+  state_e addr_states[]  = '{StretchAddr, AddrAckWait, AddrAckSetup, AddrAckPulse, AddrAckHold};
+  // AddrAckSetup is here because SCL and SDA can change simultaneously,
+  // leading to failures after the modeled CDC random insertion delay.
+  state_e scl_high_states[]  = '{TransmitPulse, AcquireAckPulse, AddrAckSetup, AddrAckPulse};
+
+  // Common steps for DUT initialization
+
+======================================================================
+CITE: module i2c_protocol_cov (2) (dv/sva/i2c_protocol_cov.sv:120-177)
+TYPE: testbench
+----------------------------------------------------------------------
+// bus_state_d == Start -> Detected a Start condition, and are waiting for the next
+//                         bus event. In this case, we are waiting for the next posedge of scl, at
+//                         which point we sample sda as the first bit of the address and move to the
+//                         'Addr' state.
+// bus_state_d == Stop -> Detected a Stop condition, 'bus_state_d' will be reset to Idle to make sure
+//                        further requests are sampled.
+// bus_state_d == Addr -> Sample Address data bytes on every posedge_scl() until complete address is
+//                        captured.
+// bus_state_d == Read -> Detected a 'Read' event. ('sda' == '1' on posedge_scl() after
+//                        all 7 addr bits). We are now waiting for the next posedge_scl() event,
+//                        which would represent an ACK or NACK. Upon observing an ACK 'bus_state_d'
+//                        will be updated to ReadAddrACK else Idle.
+// bus_state_d == Write -> Detected a 'Write' event. ('sda' == '0' on posedge_scl() after
+//                         all 7 addr bits). We are now waiting for the next posedge_scl() event,
+//                         which would represent an ACK or NACK. Upon observing an ACK 'bus_state_d'
+//                         will be updated to WriteAddrACK else Idle.
+// bus_state_d == WriteAddrACK -> Detected a ACK response for Write Address byte and 'bus_state_d'
+//                                will be updated to WriteData.
+// bus_state_d == ReadAddrACK -> Detected a ACK response for Read Address byte and 'bus_state_d' will
+//                               be updated to ReadData.
+// bus_state_d == ReadData -> Sample read data bytes on every posedge_scl() until complete byte is
+//                            captured.
+// bus_state_d == WriteData -> Sample write data bytes on every posedge_scl() until complete byte is
+//                             captured.
+// bus_state_d == ReadDataACK -> Detected a ACK response for Read data byte and 'bus_state_d'
+//                               will be updated to ReadData to capture next byte
+// bus_state_d == WriteDataACK -> Detected a ACK response for Write data byte and 'bus_state_d'
+//                                will be updated to WriteData to capture next byte
+// bus_state_d == WriteDataNACK -> Detected a NACK response for Write data byte. FSM remains in the
+//                                 state unless Start or Stop condition is detected
+// bus_state_d == ReadDataNACK -> Detected a NACK response for Read data byte. FSM remains in the
+//                                state unless Start or Stop condition is detected
+//////////////////////////////////
+  always@(scl or sda or scl_q or sda_q) begin
+    if(!rst_n) begin
+      bus_state_d = Idle;
+      num_addr_bits_seen = 0;
+      num_data_bits_seen = 0;
+      stop_detected = 1; // initially bus is in stop/Idle state
+      num_rd_bytes = 0;
+      num_wr_bytes = 0;
+      address = {NUM_I2C_ADDR_BITS{1'b0}};
+      current_txn_start = Start;
+      write_txn = 0;
+      read_txn = 0;
+    end else if (start()) begin // Start
+      bus_state_d = stop_detected ? Start : RStart;
+      num_addr_bits_seen = 0;
+      num_data_bits_seen = 0;
+      stop_detected = 0;
+      num_rd_bytes = 0;
+      num_wr_bytes = 0;
+      address = {NUM_I2C_ADDR_BITS{1'b0}};
+      current_txn_start = bus_state_d;
+    end else if (stop()) begin // Stop
+      bus_state_d = Stop;
+      num_addr_bits_seen = 0;
+      num_data_bits_seen = 0;
+
+======================================================================
+CITE: Registers > INTR_STATE > Fields (2) (doc/registers.md:59-69)
+TYPE: spec
+----------------------------------------------------------------------
+|   11   |   ro   |   0x0   | tx_threshold     | target mode interrupt: asserted whilst the TX FIFO level is below the low threshold. This is a level status interrupt.                                                                                                                                                                 |
+|   10   |   ro   |   0x0   | tx_stretch       | target mode interrupt: raised if the target is stretching clocks for a read command. This is a level status interrupt.                                                                                                                                                                 |
+|   9    |  rw1c  |   0x0   | cmd_complete     | host and target mode interrupt. In host mode, raised if the host issues a repeated START or terminates the transaction by issuing STOP. In target mode, raised if the external host issues a STOP or repeated START.                                                                   |
+|   8    |  rw1c  |   0x0   | sda_unstable     | host mode interrupt: raised if the target does not assert a constant value of SDA during transmission.                                                                                                                                                                                 |
+|   7    |  rw1c  |   0x0   | stretch_timeout  | host mode interrupt: raised if target stretches the clock beyond the allowed timeout period                                                                                                                                                                                            |
+|   6    |  rw1c  |   0x0   | sda_interference | host mode interrupt: raised if the SDA line goes low when host is trying to assert high                                                                                                                                                                                                |
+|   5    |  rw1c  |   0x0   | scl_interference | host mode interrupt: raised if the SCL line drops early (not supported without clock synchronization).                                                                                                                                                                                 |
+|   4    |   ro   |   0x0   | controller_halt  | host mode interrupt: raised if the controller FSM is halted, such as on an unexpected NACK or lost arbitration. Check [`CONTROLLER_EVENTS`](#controller_events) for the reason. The interrupt will be released when the bits in [`CONTROLLER_EVENTS`](#controller_events) are cleared. |
+|   3    |  rw1c  |   0x0   | rx_overflow      | host mode interrupt: raised if the RX FIFO has overflowed.                                                                                                                                                                                                                             |
+|   2    |   ro   |   0x0   | acq_threshold    | target mode interrupt: asserted whilst the ACQ FIFO level is above the high threshold. This is a level status interrupt.                                                                                                                                                               |
+|   1    |   ro   |   0x0   | rx_threshold     | host mode interrupt: asserted whilst the RX FIFO level is above the high threshold. This is a level status interrupt.                                                                                                                                                                  |
+
+
+
+######## MEMORY ########
+
+======================================================================
+CITE: Controller FSM detects target stretch on scl_i (cio_scl_i) (rtl/i2c_controller_fsm.sv:171-181)
+TYPE: conclusion
+----------------------------------------------------------------------
+The controller FSM does not see cio_scl_i by that name: i2c.sv ties cio_scl_i to i2c_controller_fsm.scl_i. Stretch is detected only after the host releases SCL and a minimum round-trip delay (output flop + t_r + 2-cycle synchronizer) has elapsed; if scl_i is still low, the target is stretching. thigh must be >= 4 so stretches are not missed. This is a sample fixture.
+
+======================================================================
+CITE: VCS compile log: i2c / i2c_controller_fsm (data/memory/samples/compile/vcs_compile_i2c.log:1-7)
+TYPE: tool_result
+----------------------------------------------------------------------
+SAMPLE FIXTURE — fictional VCS compile log for verif-assistant memory tests. Not a real run.
+Chronologic VCS compiler
+Compiling module i2c_controller_fsm (rtl/i2c_controller_fsm.sv)
+Compiling module i2c (rtl/i2c.sv)
+Note: cio_scl_i is connected to i2c_controller_fsm.scl_i
+CPU time: 4.2 seconds
+Compile successful. 0 errors, 1 warning.
+
+======================================================================
+CITE: Verdi text export: stretch timeout, cio_scl_i held low (data/memory/samples/verdi/i2c_stretch_timeout.failure.txt:1-6)
+TYPE: failing_case
+----------------------------------------------------------------------
+SAMPLE FIXTURE — Verdi-exported text failure note (not a waveform / FSDB / VPD).
+Failure: i2c_target_stretch_timeout
+Time: 850000 ns
+Related signals: cio_scl_i=0, cio_scl_o=0, stretch_timeout=1, acq_fifo_full=1, stretch_predict_cnt_expired=1
+Message: Target held SCL low past TIMEOUT_CTRL.VAL. Controller FSM still sampled scl_i (cio_scl_i) low after the stretch-detect delay (1 output flop + t_r + input synchronizer).
+Source window: rtl/i2c_controller_fsm.sv clock-stretch detect, approximately lines 160-181.
+
+======================================================================
+CITE: Target stretches SCL in three documented cases (doc/theory_of_operation.md:185-191)
+TYPE: conclusion
+----------------------------------------------------------------------
+Confirmed from the I2C Theory of Operation: a target pauses a transaction by holding SCL low. This design stretches the clock in three cases — after the address is received but before the ACQ FIFO push; before the (N)ACK bit completes during a write; and after the controller-transmitter ACK during a read. Software is notified via acq_stretch or tx_stretch. This is a sample fixture.
+
+======================================================================
+CITE: VCS sim log: i2c_target_stretch_timeout (UVM_ERROR) (data/memory/samples/sim/i2c_target_stretch_timeout.log:1-10)
+TYPE: tool_result
+----------------------------------------------------------------------
+SAMPLE FIXTURE — fictional VCS/UVM sim log for verif-assistant memory tests. Not a real run.
+Chronologic VCS simulator copyright (c) Synopsys Inc.
+Command: simv +UVM_TESTNAME=i2c_target_stretch_timeout
+UVM_INFO @ 1000: reporter [RNTST] Running test i2c_target_stretch_timeout...
+UVM_INFO @ 250000: uvm_test_top.env.scoreboard [STRETCH] target holding SCL low (cio_scl_i observed 0) after ACQ FIFO full
+UVM_ERROR @ 850000: uvm_test_top.env.scoreboard [STRETCH_TIMEOUT] TIMEOUT_CTRL expired: stretch_timeout interrupt fired, cio_scl_i still 0
+UVM_ERROR @ 850200: uvm_test_top.env.virtual_sequencer [NACK] unexpected NACK after stretch timeout on write data byte; expected ACK once software popped ACQ FIFO
+UVM_INFO @ 850400: uvm_test_top.env [STOP] bus released after NACK, test ending
+Test i2c_target_stretch_timeout FAILED
+UVM_ERROR :    2
+
+======================================================================
+CITE: i2c_target_stretch_timeout: stretch timeout then unexpected NACK (data/memory/samples/sim/i2c_target_stretch_timeout.log:6-10)
+TYPE: failing_case
+----------------------------------------------------------------------
+UVM_ERROR @ 850000: uvm_test_top.env.scoreboard [STRETCH_TIMEOUT] TIMEOUT_CTRL expired: stretch_timeout interrupt fired, cio_scl_i still 0
+UVM_ERROR @ 850200: uvm_test_top.env.virtual_sequencer [NACK] unexpected NACK after stretch timeout on write data byte; expected ACK once software popped ACQ FIFO
+UVM_INFO @ 850400: uvm_test_top.env [STOP] bus released after NACK, test ending
+Test i2c_target_stretch_timeout FAILED
+UVM_ERROR :    2

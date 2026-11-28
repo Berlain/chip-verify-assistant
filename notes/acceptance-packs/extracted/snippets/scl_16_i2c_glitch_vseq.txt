@@ -1,0 +1,74 @@
+CITE: file i2c_glitch_vseq (1) (dv/env/seq_lib/i2c_glitch_vseq.sv:1-71)
+TYPE: testbench
+----------------------------------------------------------------------
+// Copyright lowRISC contributors (OpenTitan project).
+// Licensed under the Apache License, Version 2.0, see LICENSE for details.
+// SPDX-License-Identifier: Apache-2.0
+
+// Sequence that forces internal variables, triggering internal FSM state transition to
+// AcquireStart or Idle states
+// Check if the state transitions are as expected
+// Check if DUT is behaving as expected after glitch using a basic transaction
+class i2c_glitch_vseq extends i2c_target_smoke_vseq;
+
+  `uvm_object_utils(i2c_glitch_vseq)
+  `uvm_object_new
+  // Number of cycles sequence wait before all of the address states are executed
+  parameter uint ADDR_STATE_WAIT_TIMEOUT_CYCLES = 20;
+  // Number of cycles sequence wait before all of the write states are executed
+  parameter uint WRITE_STATE_WAIT_TIMEOUT_CYCLES = 40;
+  // Number of cycles sequence wait before all of the read states are executed
+  parameter uint READ_STATE_WAIT_TIMEOUT_CYCLES = 40;
+  // Period of SCL clock depending on timing parameters
+  uint scl_period;
+
+  // Variable used to detect start internally
+  string start_detected_path = "tb.dut.i2c_core.u_i2c_bus_monitor.start_det";
+  // Variable used to detect Stop internally
+  string stop_detected_path = "tb.dut.i2c_core.u_i2c_bus_monitor.stop_det";
+  // Internal FSM variable
+  string fsm_state_path = "tb.dut.i2c_core.u_i2c_target_fsm.state_q";
+
+  // State definitions
+  typedef enum logic [5:0] {
+    Idle,
+
+    /////////////////////////
+    // Target function states
+    /////////////////////////
+
+    // Target function receives start and address from external host
+    AcquireStart, AddrRead,
+    // Target function acknowledges the address and returns an ack to external host
+    AddrAckWait, AddrAckSetup, AddrAckPulse, AddrAckHold,
+    // Target function sends read data to external host-receiver
+    TransmitWait, TransmitSetup, TransmitPulse, TransmitHold,
+    // Target function receives ack from external host
+    TransmitAck, TransmitAckPulse, WaitForStop,
+    // Target function receives write data from the external host
+    AcquireByte,
+    // Target function sends ack to external host
+    AcquireAckWait, AcquireAckSetup, AcquireAckPulse, AcquireAckHold,
+    // Target function clock stretch handling.
+    StretchAddrAck, StretchAddrAckSetup, StretchAddr,
+    StretchTx, StretchTxSetup,
+    StretchAcqFull, StretchAcqSetup
+  } state_e;
+
+  // initialize the states in which glitch is to be introduced
+  // Ignore state transitions covered in other testcases
+  // WaitForStop -> Idle and WaitForStop -> AcquireStart
+  // TransmitAckPulse -> Idle and TransmitAckPulse -> AcquireStart
+  // AcquireByte -> Idle and AcquireByte -> AcquireStart
+  // StretchAcqSetup, StretchAddrAck, and StretchAddrAckSetup are also invalid start states, as a
+  // control symbol is impossible in these states.
+  state_e read_states[]  = '{TransmitWait, TransmitSetup, TransmitPulse, TransmitHold, TransmitAck,
+                            TransmitAckPulse, StretchTx, StretchTxSetup};
+  state_e write_states[] = '{AcquireAckWait, AcquireAckSetup, AcquireAckPulse, AcquireAckHold,
+                             StretchAcqFull};
+  state_e addr_states[]  = '{StretchAddr, AddrAckWait, AddrAckSetup, AddrAckPulse, AddrAckHold};
+  // AddrAckSetup is here because SCL and SDA can change simultaneously,
+  // leading to failures after the modeled CDC random insertion delay.
+  state_e scl_high_states[]  = '{TransmitPulse, AcquireAckPulse, AddrAckSetup, AddrAckPulse};
+
+  // Common steps for DUT initialization

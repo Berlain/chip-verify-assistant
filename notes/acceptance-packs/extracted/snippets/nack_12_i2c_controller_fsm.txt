@@ -1,0 +1,115 @@
+CITE: module i2c_controller_fsm (5) (rtl/i2c_controller_fsm.sv:293-404)
+TYPE: rtl
+----------------------------------------------------------------------
+trans_started <= 1'b0;
+    end
+  end
+
+  always_ff @(posedge clk_i or negedge rst_ni) begin
+    if (!rst_ni) begin
+      pend_restart <= '0;
+    end else if (pend_restart && !host_enable_i) begin
+      pend_restart <= '0;
+    end else if (req_restart) begin
+      pend_restart <= 1'b1;
+    end else if (log_start) begin
+      pend_restart <= '0;
+    end
+  end
+
+  always_ff @(posedge clk_i or negedge rst_ni) begin
+    if (!rst_ni) begin
+      auto_stop_q <= 1'b0;
+    end else begin
+      auto_stop_q <= auto_stop_d;
+    end
+  end
+
+  // State definitions
+  typedef enum logic [4:0] {
+    Idle,
+    ///////////////////////
+    // Host function states
+    ///////////////////////
+    Active, PopFmtFifo,
+    // Host function starts a transaction
+    SetupStart, HoldStart, ClockStart,
+    // Host function stops a transaction
+    SetupStop, HoldStop, ClockStop,
+    // Host function transmits a bit to the external target
+    ClockLow, ClockPulse, HoldBit,
+    // Host function receives an ack from the external target
+    ClockLowAck, ClockPulseAck, HoldDevAck,
+    // Host function reads a bit from the external target
+    ReadClockLow, ReadClockPulse, ReadHoldBit,
+    // Host function transmits an ack to the external target
+    HostClockLowAck, HostClockPulseAck, HostHoldBitAck
+  } state_e;
+
+  state_e state_q, state_d;
+
+
+  // Increment the NACK timeout count if the controller is halted in Idle and
+  // the timeout hasn't yet occurred.
+  assign incr_nak_cnt = unhandled_unexp_nak_i && host_enable_i && (state_q == Idle) &&
+                        host_nack_handler_timeout_en_i && !unhandled_nak_timeout_i;
+
+  // Outputs for each state
+  always_comb begin : state_outputs
+    host_idle_o = 1'b1;
+    sda_d = 1'b1;
+    scl_d = 1'b1;
+    transmitting_o = 1'b0;
+    log_start = 1'b0;
+    log_stop = 1'b0;
+    fmt_fifo_rready_o = 1'b0;
+    rx_fifo_wvalid_o = 1'b0;
+    rx_fifo_wdata_o = RX_FIFO_WIDTH'(0);
+    event_nak_o = 1'b0;
+    event_scl_interference_o = 1'b0;
+    ctrl_symbol_failed = 1'b0;
+    event_sda_unstable_o = 1'b0;
+    event_cmd_complete_o = 1'b0;
+    stretch_en = 1'b0;
+    unique case (state_q)
+      // Idle: initial state, SDA is released (high), SCL is released if the
+      // bus is idle. Otherwise, if no STOP condition has been sent yet,
+      // continue pulling SCL low in host mode.
+      Idle : begin
+        sda_d = 1'b1;
+        if (trans_started) begin
+          host_idle_o = 1'b0;
+          scl_d = 1'b0;
+        end else begin
+          host_idle_o = 1'b1;
+          scl_d = 1'b1;
+        end
+      end
+
+      ///////////////
+      // HOST MODE //
+      ///////////////
+
+      // SetupStart: SDA and SCL are released
+      SetupStart : begin
+        host_idle_o = 1'b0;
+        sda_d = 1'b1;
+        scl_d = 1'b1;
+        transmitting_o = 1'b1;
+        // If this is a restart, SCL was last low, and a target could be stretching the clock.
+        stretch_en = trans_started;
+        if (trans_started && !scl_i && scl_i_q) begin
+          // If this is a repeated Start, an early clock prevents issuing the symbol. If it's not
+          // a repeated start, the FSM will just go back to Idle and wait for the bus to go free
+          // again.
+          ctrl_symbol_failed = 1'b1;
+        end else if (tcount_q == 16'd1) begin
+          log_start = 1'b1;
+          event_cmd_complete_o = pend_restart;
+        end
+      end
+      // HoldStart: SDA is pulled low, SCL is released
+      HoldStart : begin
+        host_idle_o = 1'b0;
+        sda_d = 1'b0;
+        scl_d = 1'b1;

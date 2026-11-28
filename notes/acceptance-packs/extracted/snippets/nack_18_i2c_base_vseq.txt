@@ -1,0 +1,62 @@
+CITE: file i2c_base_vseq (11) (dv/env/seq_lib/i2c_base_vseq.sv:749-807)
+TYPE: testbench
+----------------------------------------------------------------------
+// After constructing the randomized stimulus items, this routine writes all data the agent is
+  // expecting to receive into the TXFIFO.
+  // We need to keep writing data into the fifo until all expected data has been added. Loop until
+  // this is true. (Note. that new stimulus may be generated in the meantime, increasing the number
+  // of expected bytes dynamically. Keep looping until we catch up to this number.)
+  //
+  virtual task process_txq();
+    // Wait until some amount of stimulus is generated that will read data from the DUT. Since we
+    // choose the randomized data as part of stimulus randomization, we can't know what to write
+    // until then!
+    `DV_WAIT(sent_rd_byte > 0,, cfg.spinwait_timeout_ns, "process_txq")
+    `DV_CHECK(cfg.m_i2c_agent_cfg.rcvd_rd_byte == 0)
+
+    while (// The agent is expecting to read more data. Keep adding them to the TXFIFO.
+           cfg.m_i2c_agent_cfg.rcvd_rd_byte < sent_rd_byte ||
+           // There are more transactions to drive. Don't exit the loop early in this case.
+           sent_txn_cnt < num_trans) begin
+      cfg.clk_rst_vif.wait_clks(1);
+      write_tx_fifo(.add_delay(cfg.slow_txq));
+    end
+  endtask
+
+  // Generate a new Agent-Controller stimulus transaction
+  //
+  // This routine wraps a number of things that need to happen alongside the actual randomization
+  // - Randomize a new transaction (START + transfers + STOP) + stim_id
+  // - Modify the transaction to stimulate degenerate behaviours
+  //   - ACK/NACK-ing to stimulate 'unexp_stop' interrupt (ack-stop test)
+  // - Provide a queue of stimulus seq_items to the agent sequence (drv_type/wdata/rdata) that
+  //   control the driver.
+  // - Control testbench CSR-side routines to drive DUT inputs to match the expected transaction
+  //   - Extract the required data bytes for testbench handler routines to populate TXFIFO with
+  //     the expected read data
+  //     - Ensure bytes associated with transfers with bad-addresses (i.e. not matching the DUT's
+  //       configured addresses) are dropped/not added to the TXFIFO.
+  //
+  virtual function void generate_agent_controller_stimulus(
+    // This function outputs a queue of objects that can be passed to one of the agent sequences
+    // that will drive the generated I2C transaction.
+    // This is specifically intended to be passed to the i2c_base_seq class variable req_q[$],
+    // which derived sequences use to define the stimulus they will generate. Users of this routine
+    // should assign this returned queue of objects to 'req_q' when constructing an agent sequence.
+    ref i2c_item drv_q[$]
+  );
+
+    // Create the randomized transaction
+    // - A 'transaction' in i2c parlance has a specific meaning, which is a single continuous
+    //   operation by a single controller, starting and stopping with START and STOP conditions,
+    //   and possibly subdivided by RSTARTs into one or more smaller 'transfers'.
+    // - The return type of this routine is a queue of i2c_item's, each of which represent a
+    //   a transfer that makes up the larger transaction.
+    i2c_transaction txn = create_txn();
+
+    // Modify the transaction generation process to instigate degenerate behaviour
+    // - "ack-stop" test changes the way we drive/determine the ACKing behaviour for some bytes.
+    if (cfg.m_i2c_agent_cfg.allow_ack_stop) ack_stop_stim_modifier(txn);
+
+    // Generate control items in the form expected by the i2c_agent to drive the stimulus
+    convert_i2c_txn_to_drv_q(txn, drv_q);

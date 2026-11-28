@@ -1,0 +1,97 @@
+CITE: module i2c_bus_monitor (2) (rtl/i2c_bus_monitor.sv:87-180)
+TYPE: rtl
+----------------------------------------------------------------------
+ctrl_det_count <= ctrl_det_count + 1'b1;
+    end
+  end
+
+  always_ff @(posedge clk_i or negedge rst_ni) begin
+    if (!rst_ni) begin
+      start_det_pending <= 1'b0;
+    end else if (start_det_trigger) begin
+      start_det_pending <= 1'b1;
+    end else if (!monitor_enable || !scl_i || start_det || stop_det_trigger) begin
+      start_det_pending <= 1'b0;
+    end
+  end
+
+  always_ff @(posedge clk_i or negedge rst_ni) begin
+    if (!rst_ni) begin
+      stop_det_pending <= 1'b0;
+    end else if (stop_det_trigger) begin
+      stop_det_pending <= 1'b1;
+    end else if (!monitor_enable || !scl_i || stop_det || start_det_trigger) begin
+      stop_det_pending <= 1'b0;
+    end
+  end
+
+  // (Repeated) Start condition detection by target
+  assign start_det_trigger = monitor_enable && (scl_i_q && scl_i) & (sda_i_q && !sda_i);
+  assign start_det = monitor_enable && start_det_pending && (ctrl_det_count >= 14'(thd_dat_i));
+  assign start_detect_o = start_det;
+
+  // Stop condition detection by target
+  assign stop_det_trigger = monitor_enable && (scl_i_q && scl_i) & (!sda_i_q && sda_i);
+  assign stop_det = monitor_enable && stop_det_pending && (ctrl_det_count >= 14'(thd_dat_i));
+  assign stop_detect_o = stop_det;
+
+  //
+  // Bus timeout logic
+  //
+
+  // Detection of bus in a released state.
+  logic bus_idling;
+  assign bus_idling = scl_i && (sda_i == sda_i_q);
+
+  logic [29:0] bus_release_cnt, bus_release_cnt_sel;
+  logic bus_release_cnt_load, bus_release_cnt_dec;
+
+  // bus_inactive_timeout_det is only high for the case where the bus release
+  // counter reaches zero for bus idling, not the wait after a Stop condition.
+  logic bus_inactive_timeout_det;
+
+  logic bus_inactive_timeout_en;
+  assign bus_inactive_timeout_en = (bus_inactive_timeout_i > '0);
+
+  // bus_active_timeout latches high when SCL has been held low for too long.
+  // This can be done intentionally or unintentionally, as the response for
+  // target devices should be to abort the current transaction and release any
+  // hold on the bus. Note that the bus doesn't immediately transition to
+  // "free" status, since the controller can continue holding SCL low for some
+  // time.
+  logic bus_active_timeout_det_d, bus_active_timeout_det_q;
+  always_ff @(posedge clk_i or negedge rst_ni) begin
+    if (!rst_ni) begin
+      bus_active_timeout_det_q <= 1'b0;
+    end else begin
+      bus_active_timeout_det_q <= bus_active_timeout_det_d;
+    end
+  end
+
+  // Bus release counter.
+  // Together with the FSM below, this counter detects bus timeouts and the end
+  // of the bus free time following a Stop condition.
+  always_ff @ (posedge clk_i or negedge rst_ni) begin : bus_idle
+    if (!rst_ni) begin
+      bus_release_cnt <= '0;
+    end else if (monitor_enable && !monitor_enable_q) begin
+      // The rising edge of monitor enable resets the counter for
+      // multi-controller mode.
+      if (multi_controller_enable_i) begin
+        // For the multi-controller case, wait until the bus isn't busy before
+        // transmitting.
+        bus_release_cnt <= 30'(bus_inactive_timeout_i);
+      end
+    end else if (bus_release_cnt_load) begin
+      bus_release_cnt <= bus_release_cnt_sel;
+    end else if (bus_release_cnt_dec && (bus_release_cnt != '0)) begin
+      bus_release_cnt <= bus_release_cnt - 1'b1;
+    end
+  end
+
+  typedef enum logic [1:0] {
+    // Bus is currently free. Can transmit.
+    StBusFree,
+    // Bus is busy and not held with SCL high.
+    StBusBusyLow,
+    // Bus is currently busy, but SCL is held high.

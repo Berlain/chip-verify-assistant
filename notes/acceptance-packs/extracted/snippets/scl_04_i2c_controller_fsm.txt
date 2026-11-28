@@ -1,0 +1,77 @@
+CITE: module i2c_controller_fsm (2) (rtl/i2c_controller_fsm.sv:61-134)
+TYPE: rtl
+----------------------------------------------------------------------
+output logic event_scl_interference_o, // other device forcing SCL low
+  output logic event_stretch_timeout_o,  // target stretches clock past max time
+  output logic event_sda_unstable_o,     // SDA is not constant during SCL pulse
+  output logic event_cmd_complete_o      // Command is complete
+);
+
+  // I2C bus clock timing variables
+  logic [15:0] tcount_q;      // current counter for setting delays
+  logic [15:0] tcount_d;      // next counter for setting delays
+  logic        load_tcount;   // indicates counter must be loaded
+  logic [30:0] stretch_idle_cnt; // counter for clock being stretched by target
+                                 // or clock idle by host.
+  logic [30:0] unhandled_nak_cnt; // In Host-mode, count cycles where the FSM is halted awaiting
+                                  // the nak irq to be handled by SW.
+  logic        incr_nak_cnt;
+
+  // (IP in HOST-Mode) This bit is active when the FSM is in a state where a TARGET might
+  // be trying to stretch the clock, preventing the controller FSM from continuing.
+  logic        stretch_en;
+
+  // Bit and byte counter variables
+  logic [2:0]  bit_index;     // bit being transmitted to or read from the bus
+  logic        bit_decr;      // indicates bit_index must be decremented by 1
+  logic        bit_clr;       // indicates bit_index must be reset to 7
+  logic [8:0]  byte_num;      // number of bytes to read
+  logic [8:0]  byte_index;    // byte being read from the bus
+  logic        byte_decr;     // indicates byte_index must be decremented by 1
+  logic        byte_clr;      // indicates byte_index must be reset to byte_num
+
+  // Other internal variables
+  logic        scl_d;         // scl internal
+  logic        sda_d;         // data internal
+  logic        scl_i_q;       // scl_i delayed by one clock
+  logic        sda_i_q;       // sda_i delayed by one clock
+  logic [7:0]  read_byte;     // register for reads from target
+  logic        read_byte_clr; // clear read_byte contents
+  logic        shift_data_en; // indicates data must be shifted in from the bus
+  logic        trans_started; // indicates a transaction has started
+  logic        pend_restart;  // there is a pending restart waiting to be processed
+  logic        req_restart;   // request restart
+  logic        log_start;     // indicates start is been issued
+  logic        log_stop;      // indicates stop is been issued
+  logic        auto_stop_d, auto_stop_q; // Tracks whether a Stop symbol was autonomously generated.
+  logic        ctrl_symbol_failed; // If SCL pulls low before the controller can issue Start/Stop
+
+  // Clock counter implementation
+  typedef enum logic [3:0] {
+    tSetupStart,
+    tHoldStart,
+    tClockStart,
+    tClockLow,
+    tClockPulse,
+    tClockHigh,
+    tHoldBit,
+    tClockStop,
+    tSetupStop,
+    tNoDelay
+  } tcount_sel_e;
+
+  tcount_sel_e tcount_sel;
+
+  always_comb begin : counter_functions
+    tcount_d = tcount_q;
+    if (load_tcount) begin
+      unique case (tcount_sel)
+        tSetupStart : tcount_d = 16'(t_r_i) + 16'(tsu_sta_i);
+        tHoldStart  : tcount_d = 16'(t_f_i) + 16'(thd_sta_i);
+        tClockStart : tcount_d = 16'(thd_dat_i);
+        tClockLow   : tcount_d = 16'(tlow_i) - 16'(thd_dat_i);
+        tClockPulse : tcount_d = 16'(t_r_i) + 16'(thigh_i);
+        tClockHigh  : tcount_d = 16'(thigh_i);
+        tHoldBit    : tcount_d = 16'(t_f_i) + 16'(thd_dat_i);
+        tClockStop  : tcount_d = 16'(t_f_i) + 16'(tlow_i) - 16'(thd_dat_i);
+        tSetupStop  : tcount_d = 16'(t_r_i) + 16'(tsu_sto_i);

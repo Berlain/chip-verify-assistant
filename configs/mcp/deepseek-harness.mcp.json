@@ -1,0 +1,12 @@
+{
+  "mcpServers": {
+    "verif-assistant": {
+      "type": "stdio",
+      "command": "bash",
+      "args": ["/ABSOLUTE/PATH/TO/verif-assistant/scripts/verif-mcp"],
+      "env": {
+        "VERIF_ROOT": "/ABSOLUTE/PATH/TO/verif-assistant"
+      }
+    }
+  }
+}

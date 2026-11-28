@@ -1,0 +1,43 @@
+CITE: Theory of Operation > Functional Description > Interrupts > Controller Module (1) (doc/theory_of_operation.md:360-399)
+TYPE: spec
+----------------------------------------------------------------------
+#### Controller Module
+Whenever the RX FIFO exceeds the designated number of entries, the interrupt `rx_threshold` is asserted to inform firmware.
+Firmware can configure the threshold value via the register [`HOST_FIFO_CONFIG.RX_THRESH`](registers.md#host_fifo_config).
+
+Whilst the FMT FIFO level lies below a designated number of entries, the `fmt_threshold` interrupt is asserted.
+Firmware can configure the threshold value via the register [`HOST_FIFO_CONFIG.FMT_THRESH`](registers.md#host_fifo_config).
+
+If the RX FIFO receives an additional write request when its FIFO is full, the interrupt `rx_overflow` is asserted and the character is dropped.
+
+If the module transmits a byte and the 9th bit is a NACK from the Target/Bus, the `controller_halt` interrupt is usually asserted (modulo the effect of [`FDATA.NAKOK`](registers.md#fdata)).
+If the `controller_halt` interrupt is asserted, the Controller Module FSM will halt until the interrupt has been acknowledged.
+See [the Controller NACK handling section](#controller-nack-handling) above for more details on this behaviour.
+In addition, the interrupt will be asserted if any of the other halt-causing events occur, such as a bus timeout or a loss of arbitration.
+This interrupt is a status type that requires clearing all triggering event latches before it will deassert.
+
+When the Controller Module is actively transmitting, the `scl_interference` or `sda_interference` interrupts will be asserted if the IP identifies that some other device (controller or target) on the bus is forcing either signal low and interfering with the transmission.
+It should be noted that the `scl_interference` interrupt is not raised in the case when the target device is stretching the clock.
+However, it may be raised if the target allows SCL to go high and then pulls SCL down before the end of the current clock cycle.
+The `scl_interference` interrupt should be masked in multi-controller environments, since clock synchronization between controllers can trigger its assertion.
+
+The `sda_interference` interrupt is raised whenever the Controller Module detects that another device is pulling SDA low while the Controller Module is trying to transmit logic high.
+
+On the other hand, it is legal for a target device to assert SCL low for clock stretching purposes.
+With clock stretching, the target can delay the start of the following SCL pulse by holding SCL low between clock pulses.
+However the target device must assert SCL low before the start of the SCL pulse.
+If SCL is pulled low during an SCL pulse which has already started, this interruption of the SCL pulse will be registered as an exception by the I2C core, which will then assert the `scl_interference` interrupt.
+
+```wavejson
+{signal: [
+  {name: 'Clock', wave: 'p.....|.......|......'},
+  {name: 'SCL Controller Driver', wave: '0.z..0|.z....0|..z.x.'},
+  {name: 'SCL Target Driver', wave: 'z.....|0..z...|...0..'},
+  {name: 'SCL bus', wave: '0.u..0|...u..0|..u0..'},
+  {name: 'scl_interference', wave: '0.....|.......|....1.'},
+],
+  head: {text: 'SCL pulses: Normal SCL pulse (Cycle 3),  SCL pulse with clock stretching (cycle 11), and SCL interference (interrupted SCL pulse)',tick:1}}
+```
+
+
+Though normal clock stretching does not count as SCL interference, if the module detects that a target device has held SCL low and stretched any given SCL cycle for more than [`TIMEOUT_CTRL.VAL`](registers.md#timeout_ctrl) clock ticks this will cause the stretch timeout interrupt to be asserted.

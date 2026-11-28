@@ -1,0 +1,17 @@
+CITE: Registers > CTRL > CTRL . MULTI_CONTROLLER_MONITOR_EN (doc/registers.md:184-197)
+TYPE: spec
+----------------------------------------------------------------------
+### CTRL . MULTI_CONTROLLER_MONITOR_EN
+Enable the bus monitor in multi-controller mode.
+
+If a 0->1 transition happens while [`CTRL.ENABLEHOST`](#ctrl) and [`CTRL.ENABLETARGET`](#ctrl) are both 0, the bus monitor will enable and begin in the "bus busy" state.
+To transition to a bus free state, [`HOST_TIMEOUT_CTRL`](#host_timeout_ctrl) must be nonzero, so the bus monitor may count out idle cycles to confirm the freedom to transmit.
+In addition, the bus monitor will track whether the bus is free based on the enabled timeouts and detected Stop symbols.
+For multi-controller mode, ensure [`CTRL.MULTI_CONTROLLER_MONITOR_EN`](#ctrl) becomes 1 no later than [`CTRL.ENABLEHOST`](#ctrl) or [`CTRL.ENABLETARGET.`](#ctrl)
+This bit can be set at the same time as either or both of the other two, though.
+
+Note that if [`CTRL.MULTI_CONTROLLER_MONITOR_EN`](#ctrl) is set after [`CTRL.ENABLEHOST`](#ctrl) or [`CTRL.ENABLETARGET`](#ctrl), the bus monitor will begin in the "bus free" state instead.
+This would violate the proper protocol for a controller to join a multi-controller environment.
+However, if this controller is known to be the first to join, this ordering will enable skipping the idle wait.
+
+When 0, the bus monitor will report that the bus is always free, so the controller FSM is never blocked from transmitting.

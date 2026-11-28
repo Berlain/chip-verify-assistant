@@ -1,0 +1,8 @@
+CITE: Registers > TARGET_ACK_CTRL (doc/registers.md:765-769)
+TYPE: spec
+----------------------------------------------------------------------
+## TARGET_ACK_CTRL
+Controls for mid-transfer (N)ACK phase handling
+- Offset: `0x6c`
+- Reset default: `0x0`
+- Reset mask: `0x800001ff`

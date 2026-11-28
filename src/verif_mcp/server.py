@@ -1,0 +1,325 @@
+"""stdio MCP server (JSON-RPC + Content-Length). Stdlib only; no network, no models."""
+
+from __future__ import annotations
+
+import json
+import sys
+import traceback
+from typing import Any, Callable
+
+from . import __version__
+from ingest.pack import DEFAULT_INPUT_BUDGET
+
+from .tools import VerifTools
+
+PROTOCOL_VERSIONS = ("2024-11-05", "2025-03-26", "2025-06-18")
+DEFAULT_PROTOCOL = "2024-11-05"
+SERVER_NAME = "verif-assistant"
+
+# Tool handlers are bound in serve().
+ToolHandler = Callable[[dict[str, Any]], dict[str, Any]]
+
+
+def _tool_schemas() -> list[dict[str, Any]]:
+    return [
+        {
+            "name": "get_budget",
+            "description": (
+                "Return the locked input-budget split (default 32K: ~20K retrieved, "
+                "6K verification memory, 6K instructions; cap 64K). 8K is reserved "
+                "for model output and is not consumed by packing. This server does "
+                "not call a model."
+            ),
+            "inputSchema": {
+                "type": "object",
+                "properties": {
+                    "input_budget": {"type": "integer", "default": 32000},
+                    "retrieved_budget": {"type": "integer"},
+                    "memory_budget": {"type": "integer"},
+                    "instruction_budget": {"type": "integer"},
+                },
+            },
+        },
+        {
+            "name": "search_chunks",
+            "description": (
+                "Lexical search over the local cited chunk index (specs, RTL, testbench). "
+                "Returns ranked hits with path+line citations. Does not pack to a budget."
+            ),
+            "inputSchema": {
+                "type": "object",
+                "properties": {
+                    "query": {"type": "string"},
+                    "k": {"type": "integer", "default": 8, "minimum": 1},
+                },
+                "required": ["query"],
+            },
+        },
+        {
+            "name": "pack_context",
+            "description": (
+                "Retrieve and pack cited context for a query into the locked token budget "
+                "(default 32K input: ~20K retrieved, 6K memory if the store exists, 6K "
+                "instructions reserved for the harness). Returns packed text, citations, "
+                "and token stats. Does not call a model; the harness should send the "
+                "packed context to local qwen3.8-27b."
+            ),
+            "inputSchema": {
+                "type": "object",
+                "properties": {
+                    "query": {"type": "string"},
+                    "input_budget": {"type": "integer", "default": 32000},
+                    "k": {"type": "integer", "default": 128, "minimum": 1},
+                    "include_memory": {"type": "boolean", "default": True},
+                    "retrieved_budget": {"type": "integer"},
+                    "memory_budget": {"type": "integer"},
+                    "instruction_budget": {"type": "integer"},
+                    "include_text": {"type": "boolean", "default": True},
+                },
+                "required": ["query"],
+            },
+        },
+        {
+            "name": "memory_search",
+            "description": "Lexical search over local verification memory (conclusions, failing cases, tool results).",
+            "inputSchema": {
+                "type": "object",
+                "properties": {
+                    "query": {"type": "string"},
+                    "k": {"type": "integer", "default": 8, "minimum": 1},
+                },
+                "required": ["query"],
+            },
+        },
+        {
+            "name": "memory_list",
+            "description": "List verification-memory items, optionally filtered by type.",
+            "inputSchema": {
+                "type": "object",
+                "properties": {
+                    "memory_type": {
+                        "type": "string",
+                        "enum": ["conclusion", "failing_case", "tool_result"],
+                    }
+                },
+            },
+        },
+        {
+            "name": "memory_write",
+            "description": (
+                "Write a verification-memory item (conclusion, failing_case, or tool_result) "
+                "with a required citation (path and line range, or a plain-text from_file). "
+                "Raw waveforms (FSDB/VPD/VCD/etc.) are rejected and never stored."
+            ),
+            "inputSchema": {
+                "type": "object",
+                "properties": {
+                    "memory_type": {
+                        "type": "string",
+                        "enum": ["conclusion", "failing_case", "tool_result"],
+                    },
+                    "text": {"type": "string"},
+                    "path": {"type": "string"},
+                    "start_line": {"type": "integer"},
+                    "end_line": {"type": "integer"},
+                    "title": {"type": "string"},
+                    "tags": {
+                        "oneOf": [
+                            {"type": "string"},
+                            {"type": "array", "items": {"type": "string"}},
+                        ]
+                    },
+                    "symbols": {
+                        "oneOf": [
+                            {"type": "string"},
+                            {"type": "array", "items": {"type": "string"}},
+                        ]
+                    },
+                    "from_file": {"type": "string"},
+                    "item_id": {"type": "string"},
+                    "sample": {"type": "boolean", "default": False},
+                },
+                "required": ["memory_type"],
+            },
+        },
+    ]
+
+
+def _json_dumps(obj: Any) -> bytes:
+    return json.dumps(obj, ensure_ascii=False, separators=(",", ":")).encode("utf-8")
+
+
+def write_message(payload: dict[str, Any], out=None) -> None:
+    out = out or sys.stdout.buffer
+    body = _json_dumps(payload)
+    header = f"Content-Length: {len(body)}\r\n\r\n".encode("ascii")
+    out.write(header + body)
+    out.flush()
+
+
+def read_message(inp=None) -> dict[str, Any] | None:
+    """Read one Content-Length framed JSON-RPC message. Returns None on EOF."""
+    inp = inp or sys.stdin.buffer
+    headers: dict[str, str] = {}
+    while True:
+        line = inp.readline()
+        if not line:
+            return None
+        if line in (b"\r\n", b"\n"):
+            break
+        try:
+            raw = line.decode("utf-8")
+        except UnicodeDecodeError as exc:
+            raise ValueError("invalid header encoding") from exc
+        if ":" not in raw:
+            raise ValueError(f"malformed MCP header: {raw!r}")
+        key, value = raw.split(":", 1)
+        headers[key.strip().lower()] = value.strip()
+    if "content-length" not in headers:
+        raise ValueError("missing Content-Length header")
+    length = int(headers["content-length"])
+    body = inp.read(length)
+    if len(body) < length:
+        return None
+    return json.loads(body.decode("utf-8"))
+
+
+def _error(req_id: Any, code: int, message: str) -> dict[str, Any]:
+    return {"jsonrpc": "2.0", "id": req_id, "error": {"code": code, "message": message}}
+
+
+def _result(req_id: Any, result: Any) -> dict[str, Any]:
+    return {"jsonrpc": "2.0", "id": req_id, "result": result}
+
+
+def bind_tools(svc: VerifTools) -> dict[str, ToolHandler]:
+    return {
+        "get_budget": lambda args: svc.get_budget(
+            input_budget=int(args["input_budget"]) if "input_budget" in args else DEFAULT_INPUT_BUDGET,
+            retrieved_budget=args.get("retrieved_budget"),
+            memory_budget=args.get("memory_budget"),
+            instruction_budget=args.get("instruction_budget"),
+        ),
+        "search_chunks": lambda args: svc.search_chunks(
+            query=args.get("query", ""),
+            k=int(args["k"]) if "k" in args else 8,
+        ),
+        "pack_context": lambda args: svc.pack_context(
+            query=args.get("query", ""),
+            input_budget=int(args["input_budget"]) if "input_budget" in args else DEFAULT_INPUT_BUDGET,
+            k=int(args["k"]) if "k" in args else 128,
+            include_memory=bool(args.get("include_memory", True)),
+            retrieved_budget=args.get("retrieved_budget"),
+            memory_budget=args.get("memory_budget"),
+            instruction_budget=args.get("instruction_budget"),
+            include_text=bool(args.get("include_text", True)),
+        ),
+        "memory_search": lambda args: svc.memory_search(
+            query=args.get("query", ""),
+            k=int(args["k"]) if "k" in args else 8,
+        ),
+        "memory_list": lambda args: svc.memory_list(memory_type=args.get("memory_type")),
+        "memory_write": lambda args: svc.memory_write(
+            memory_type=args.get("memory_type", ""),
+            text=args.get("text", "") or "",
+            path=args.get("path", "") or "",
+            start_line=args.get("start_line"),
+            end_line=args.get("end_line"),
+            title=args.get("title", "") or "",
+            tags=args.get("tags"),
+            symbols=args.get("symbols"),
+            from_file=args.get("from_file", "") or "",
+            item_id=args.get("item_id", "") or "",
+            sample=bool(args.get("sample", False)),
+        ),
+    }
+
+
+class McpServer:
+    def __init__(self, tools: VerifTools | None = None) -> None:
+        self.tools_svc = tools or VerifTools()
+        self.handlers = bind_tools(self.tools_svc)
+        self._initialized = False
+
+    def handle(self, message: dict[str, Any]) -> dict[str, Any] | None:
+        method = message.get("method")
+        req_id = message.get("id", None)
+        is_notification = "id" not in message
+        params = message.get("params") or {}
+
+        if method == "initialize":
+            requested = (params.get("protocolVersion") or DEFAULT_PROTOCOL).strip()
+            version = requested if requested in PROTOCOL_VERSIONS else DEFAULT_PROTOCOL
+            self._initialized = True
+            return _result(
+                req_id,
+                {
+                    "protocolVersion": version,
+                    "capabilities": {"tools": {"listChanged": False}},
+                    "serverInfo": {"name": SERVER_NAME, "version": __version__},
+                    "instructions": (
+                        "Local chip-verification tools. Pack context with pack_context, then the "
+                        "host must send retrieved + memory text plus its own instructions "
+                        "(stay within the reserved instruction budget) to locally deployed "
+                        "qwen3.8-27b. This server never calls a cloud model."
+                    ),
+                },
+            )
+        if method == "notifications/initialized" or method == "initialized":
+            return None
+        if method == "ping":
+            return None if is_notification else _result(req_id, {})
+        if method == "tools/list":
+            return _result(req_id, {"tools": _tool_schemas()})
+        if method == "tools/call":
+            name = params.get("name") or ""
+            arguments = params.get("arguments") or {}
+            handler = self.handlers.get(name)
+            if handler is None:
+                return _result(
+                    req_id,
+                    {"content": [{"type": "text", "text": f"Unknown tool: {name}"}], "isError": True},
+                )
+            try:
+                payload = handler(arguments)
+                text = json.dumps(payload, ensure_ascii=False, indent=2)
+                return _result(req_id, {"content": [{"type": "text", "text": text}], "isError": False})
+            except Exception as exc:  # noqa: BLE001 — tool failures are returned as isError
+                return _result(
+                    req_id,
+                    {"content": [{"type": "text", "text": f"{type(exc).__name__}: {exc}"}], "isError": True},
+                )
+        if is_notification:
+            return None
+        return _error(req_id, -32601, f"Method not found: {method}")
+
+
+def serve(inp=None, out=None, tools: VerifTools | None = None) -> None:
+    """Run the MCP stdio loop until EOF. Logs go to stderr only."""
+    server = McpServer(tools)
+    inp = inp or sys.stdin.buffer
+    out = out or sys.stdout.buffer
+    while True:
+        try:
+            message = read_message(inp)
+        except Exception as exc:  # noqa: BLE001
+            print(f"verif-mcp: failed to read message: {exc}", file=sys.stderr)
+            traceback.print_exc(file=sys.stderr)
+            return
+        if message is None:
+            return
+        try:
+            reply = server.handle(message)
+        except Exception as exc:  # noqa: BLE001
+            print(f"verif-mcp: handler error: {exc}", file=sys.stderr)
+            traceback.print_exc(file=sys.stderr)
+            req_id = message.get("id")
+            if req_id is not None:
+                write_message(_error(req_id, -32603, f"Internal error: {exc}"), out)
+            continue
+        if reply is not None:
+            write_message(reply, out)
+
+
+def main() -> None:
+    serve()

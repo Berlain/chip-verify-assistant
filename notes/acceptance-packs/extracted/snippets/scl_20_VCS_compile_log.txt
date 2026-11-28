@@ -1,0 +1,10 @@
+CITE: VCS compile log: i2c / i2c_controller_fsm (data/memory/samples/compile/vcs_compile_i2c.log:1-7)
+TYPE: tool_result
+----------------------------------------------------------------------
+SAMPLE FIXTURE — fictional VCS compile log for verif-assistant memory tests. Not a real run.
+Chronologic VCS compiler
+Compiling module i2c_controller_fsm (rtl/i2c_controller_fsm.sv)
+Compiling module i2c (rtl/i2c.sv)
+Note: cio_scl_i is connected to i2c_controller_fsm.scl_i
+CPU time: 4.2 seconds
+Compile successful. 0 errors, 1 warning.

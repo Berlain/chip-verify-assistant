@@ -1,0 +1,20 @@
+CITE: Registers > HOST_NACK_HANDLER_TIMEOUT (doc/registers.md:829-845)
+TYPE: spec
+----------------------------------------------------------------------
+## HOST_NACK_HANDLER_TIMEOUT
+Timeout in Host-Mode for an unhandled NACK before hardware automatically ends the transaction.
+(in units of input clock frequency)
+
+If an active Controller-Transmitter transfer receives a NACK from the Target, the [`CONTROLLER_EVENTS.NACK`](#controller_events) bit is set.
+In turn, this causes the Controller FSM to halt awaiting software intervention, and the 'controller_halt' interrupt may assert.
+Software must clear the [`CONTROLLER_EVENTS.NACK`](#controller_events) bit to allow the state machine to continue, typically after clearing out the FMTFIFO to start a new transfer.
+While halted, the active transaction is not ended (no STOP (P) condition is created), and the block asserts SCL and leaves SDA released.
+
+This timeout can be used to automatically produce a STOP condition, whether as a backstop for slow software responses (longer timeout) or as a convenience (short timeout).
+If the timeout expires, the Controller FSM will issue a STOP (P) condition on the bus to end the active transaction.
+Additionally, the [`CONTROLLER_EVENTS.UNHANDLED_NACK_TIMEOUT`](#controller_events) bit is set to alert software, and the FSM will return to the idle state and halt until the bit is cleared.
+
+The enable bit must be set for this feature to operate.
+- Offset: `0x74`
+- Reset default: `0x0`
+- Reset mask: `0xffffffff`

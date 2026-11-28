@@ -1,0 +1,87 @@
+CITE: module i2c_target_fsm (4) (rtl/i2c_target_fsm.sv:232-315)
+TYPE: rtl
+----------------------------------------------------------------------
+// Deserializer for a byte read from the bus on the target side
+  assign address0_match = ((input_byte[7:1] & target_mask0_i) == target_address0_i) &&
+                          (target_mask0_i != '0);
+  assign address1_match = ((input_byte[7:1] & target_mask1_i) == target_address1_i) &&
+                          (target_mask1_i != '0);
+  assign address_match = (address0_match || address1_match);
+
+  // Shift data in on positive SCL edge
+  always_ff @ (posedge clk_i or negedge rst_ni) begin : tgt_input_register
+    if (!rst_ni) begin
+      input_byte <= 8'h00;
+    end else if (input_byte_clr) begin
+      input_byte <= 8'h00;
+    end else if (!scl_i_q && scl_i) begin
+      if (!bit_ack) input_byte[7:0] <= {input_byte[6:0], sda_i};  // MSB goes in first
+    end
+  end
+
+  // Detection by the target of ACK bit sent by the host
+  always_ff @ (posedge clk_i or negedge rst_ni) begin : host_ack_register
+    if (!rst_ni) begin
+      host_ack <= 1'b0;
+    end else if (!scl_i_q && scl_i) begin
+      if (bit_ack) host_ack <= ~sda_i;
+    end
+  end
+
+  // An artificial acq_fifo_wready is used here to ensure we always have
+  // space to absorb a stop / repeat start format byte.  Without guaranteeing
+  // space for this entry, the target module would need to stretch the
+  // repeat start / stop indication.  If a system does not support stretching,
+  // there's no good way for a stop to be NACK'd.
+  // Besides the space necessary for the stop format byte, we also need one
+  // space to send a NACK. This means that we can notify software that a NACK
+  // has happened while still keeping space for a subsequent stop or repeated
+  // start.
+  logic [AcqFifoDepthWidth-1:0] acq_fifo_remainder;
+  assign acq_fifo_remainder = AcqFifoDepthWidth'(AcqFifoDepth) - acq_fifo_depth_i;
+  // This is used for acq_fifo_full_o to send the ACQ FIFO full alert to
+  // software.
+  assign acq_fifo_plenty_space = acq_fifo_remainder > AcqFifoDepthWidth'(2);
+  assign acq_fifo_full_or_last_space = acq_fifo_remainder <= AcqFifoDepthWidth'(1);
+
+  // State definitions
+  typedef enum logic [4:0] {
+    Idle,
+    /////////////////////////
+    // Target function states
+    /////////////////////////
+
+    // Target function receives start and address from external host
+    AcquireStart, AddrRead,
+    // Target function acknowledges the address and returns an ack to external host
+    AddrAckWait, AddrAckSetup, AddrAckPulse, AddrAckHold,
+    // Target function sends read data to external host-receiver
+    TransmitWait, TransmitSetup, TransmitPulse, TransmitHold,
+    // Target function receives ack from external host
+    TransmitAck, TransmitAckPulse, WaitForStop,
+    // Target function receives write data from the external host
+    AcquireByte,
+    // Target function sends ack to external host
+    AcquireAckWait, AcquireAckSetup, AcquireAckPulse, AcquireAckHold,
+    // Target function clock stretch handling.
+    StretchAddrAck, StretchAddrAckSetup, StretchAddr,
+    StretchTx, StretchTxSetup,
+    StretchAcqFull, StretchAcqSetup
+  } state_e;
+
+  state_e state_q, state_d;
+
+  logic rw_bit_q;
+  always_ff @(posedge clk_i or negedge rst_ni) begin
+    if (!rst_ni) begin
+      rw_bit_q <= '0;
+    end else if (bit_ack && address_match) begin
+      rw_bit_q <= rw_bit;
+    end
+  end
+
+  // Reverse the bit order since data should be sent out MSB first
+  logic [TX_FIFO_WIDTH-1:0] tx_fifo_rdata;
+  assign tx_fifo_rdata = {<<1{tx_fifo_rdata_i}};
+
+  // The usage of target_idle_o directly confuses xcelium and leads the

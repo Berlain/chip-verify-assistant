@@ -1,0 +1,325 @@
+from __future__ import annotations
+
+import argparse
+import json
+from pathlib import Path
+
+from .docs import chunk_html, chunk_markdown
+from .memory import (
+    DEFAULT_MEMORY_K,
+    DEFAULT_MEMORY_PATH,
+    MEMORY_TYPES,
+    MemoryStore,
+    reject_waveform,
+    seed_sample_memory,
+)
+from .pack import DEFAULT_CANDIDATE_K, DEFAULT_INPUT_BUDGET, MAX_INPUT_BUDGET, pack_context
+from .store import ChunkStore
+from .systemverilog import chunk_systemverilog
+
+SPEC_SUFFIXES = {".md", ".html", ".htm"}
+SV_SUFFIXES = {".sv", ".v", ".vh", ".svh"}
+
+
+def classify(path: Path) -> tuple[str, str] | None:
+    suffix = path.suffix.lower()
+    parts = {p.lower() for p in path.parts}
+    if suffix in SPEC_SUFFIXES:
+        return "spec", "doc"
+    if suffix in SV_SUFFIXES:
+        if "dv" in parts or "tb" in parts or "tests" in parts:
+            return "testbench", "sv"
+        return "rtl", "sv"
+    if suffix in {".hjson", ".json"} and "data" in parts:
+        return "spec", "md-as-text"
+    return None
+
+
+def ingest_tree(root: Path, rel_base: str | None = None) -> ChunkStore:
+    store = ChunkStore()
+    root = root.resolve()
+    for path in sorted(root.rglob("*")):
+        if not path.is_file():
+            continue
+        if path.name.startswith("."):
+            continue
+        classified = classify(path)
+        if not classified:
+            continue
+        source_type, kind = classified
+        rel = str(path.relative_to(root if rel_base is None else Path(rel_base)))
+        if kind == "doc":
+            if path.suffix.lower() in {".html", ".htm"}:
+                chunks = chunk_html(path, rel, source_type)
+            else:
+                chunks = chunk_markdown(path, rel, source_type)
+        elif kind == "md-as-text":
+            chunks = chunk_markdown(path, rel, source_type)
+        else:
+            chunks = chunk_systemverilog(path, rel, source_type)
+        store.add(chunks)
+    return store
+
+
+def _print_dropped(label: str, rows: list, *, id_attr: str, limit: int = 12) -> None:
+    print(f"\n{label}: {len(rows)}")
+    for d in rows[:limit]:
+        ident = getattr(d, id_attr)
+        extra = f"  tokens={d.tokens}" if d.tokens else ""
+        cite = f"  {d.citation}" if d.citation else ""
+        reason = f"  {d.reason}" if d.reason != "over budget" else ""
+        print(f"  - {ident}{extra}{reason}{cite}")
+    if len(rows) > limit:
+        print(f"  ... and {len(rows) - limit} more")
+
+
+def _print_pack(result, pack_out: Path | None) -> None:
+    stats = result.summary()
+    # Full dropped ids stay in --pack-out; stdout keeps the count plus a short list below.
+    stats.pop("dropped_chunks", None)
+    stats.pop("dropped_memory_items", None)
+    print(json.dumps(stats, ensure_ascii=False, indent=2))
+    print("\npacked items:")
+    for i, item in enumerate(result.items, start=1):
+        print(f"  {i:3}. tokens={item.tokens:<5}  {item.source_type:<10}  {item.citation}")
+    over = [d for d in result.dropped if d.reason == "over budget"]
+    other = [d for d in result.dropped if d.reason != "over budget"]
+    if over:
+        _print_dropped("dropped (over budget)", over, id_attr="chunk_id")
+    if other:
+        _print_dropped("dropped (other)", other, id_attr="chunk_id")
+    if result.memory_items or result.dropped_memory or result.reserved_memory_tokens:
+        print("\npacked memory items:")
+        if not result.memory_items:
+            print("  (none)")
+        for i, item in enumerate(result.memory_items, start=1):
+            print(f"  {i:3}. tokens={item.tokens:<5}  {item.memory_type:<14}  {item.citation}")
+        mem_over = [d for d in result.dropped_memory if d.reason == "over budget"]
+        mem_other = [d for d in result.dropped_memory if d.reason != "over budget"]
+        if mem_over:
+            _print_dropped("dropped memory (over budget)", mem_over, id_attr="item_id")
+        if mem_other:
+            _print_dropped("dropped memory (other)", mem_other, id_attr="item_id")
+    if pack_out is not None:
+        pack_out.parent.mkdir(parents=True, exist_ok=True)
+        pack_out.write_text(json.dumps(result.to_record(), ensure_ascii=False, indent=2), encoding="utf-8")
+        print(f"\nwrote {pack_out}")
+
+
+def _memory_path(args) -> Path:
+    return args.memory if args.memory is not None else DEFAULT_MEMORY_PATH
+
+
+def _split_csv(value: str) -> list[str]:
+    return [part.strip() for part in (value or "").split(",") if part.strip()]
+
+
+def _cmd_memory_write(args) -> None:
+    try:
+        _memory_write_impl(args)
+    except ValueError as exc:
+        raise SystemExit(str(exc)) from exc
+
+
+def _memory_write_impl(args) -> None:
+    store = MemoryStore.load(_memory_path(args))
+    extras = {"sample": True} if args.sample else {}
+    if args.from_file:
+        reject_waveform(args.from_file)
+        item = store.write_from_file(
+            args.memory_type,
+            args.from_file,
+            path=str(args.path) if args.path else None,
+            start_line=args.start_line,
+            end_line=args.end_line,
+            title=args.title,
+            tags=_split_csv(args.tags),
+            symbols=_split_csv(args.symbols),
+            item_id=args.item_id or None,
+            extras=extras or None,
+        )
+    else:
+        if not args.text:
+            raise SystemExit("--memory-write requires --text or --from-file")
+        if not args.path or args.start_line is None or args.end_line is None:
+            raise SystemExit("--memory-write with --text requires --path, --start-line, and --end-line")
+        reject_waveform(args.path)
+        item = store.write(
+            args.memory_type,
+            args.text,
+            str(args.path),
+            args.start_line,
+            args.end_line,
+            title=args.title,
+            tags=_split_csv(args.tags),
+            symbols=_split_csv(args.symbols),
+            item_id=args.item_id or None,
+            extras=extras or None,
+        )
+    print(json.dumps(item.to_record(), ensure_ascii=False, indent=2))
+    print(f"wrote {store.path}")
+
+
+def _cmd_memory_search(args) -> None:
+    if not args.query:
+        raise SystemExit("--memory-search requires --query")
+    store = MemoryStore.load(_memory_path(args))
+    k = args.k if args.k is not None else 8
+    print(json.dumps(store.stats(), ensure_ascii=False, indent=2))
+    print(f"\nmemory search: {args.query}")
+    hits = store.search(args.query, k=k)
+    if not hits:
+        print("  (no hits)")
+        return
+    for score, item in hits:
+        print(f"- {score:.2f}  {item.memory_type:<14} tokens={item.tokens:<4}  {item.citation()}")
+
+
+def _cmd_memory_list(args) -> None:
+    store = MemoryStore.load(_memory_path(args))
+    print(json.dumps(store.stats(), ensure_ascii=False, indent=2))
+    wanted = args.memory_type
+    print("\nmemory items:")
+    rows = [it for it in store.items if wanted is None or it.memory_type == wanted]
+    if not rows:
+        print("  (none)")
+        return
+    for item in rows:
+        sample = "  [sample]" if item.extras.get("sample") else ""
+        print(f"- {item.memory_type:<14} tokens={item.tokens:<4}  {item.citation()}{sample}")
+
+
+def _cmd_memory_seed(args) -> None:
+    store = MemoryStore.load(_memory_path(args))
+    items = seed_sample_memory(store)
+    print(json.dumps(store.stats(), ensure_ascii=False, indent=2))
+    print(f"\nseeded {len(items)} sample items into {store.path}")
+    for item in items:
+        print(f"- {item.memory_type:<14}  {item.citation()}")
+
+
+def _resolve_pack_memory(args) -> MemoryStore | None:
+    if args.no_memory:
+        return None
+    path = args.memory
+    if path is None:
+        path = DEFAULT_MEMORY_PATH
+        if not path.is_file():
+            return None
+        return MemoryStore.load(path)
+    if not path.is_file():
+        raise SystemExit(f"memory store not found: {path}")
+    return MemoryStore.load(path)
+
+
+def main() -> None:
+    parser = argparse.ArgumentParser(
+        description="Import specs and SystemVerilog into a cited chunk index, and manage verification memory."
+    )
+    parser.add_argument("root", nargs="?", type=Path, help="Directory to ingest (required unless --pack or a memory command is set)")
+    parser.add_argument("--out", type=Path, default=Path("data/index/chunks.jsonl"))
+    parser.add_argument("--query", type=str, default="", help="Optional trial search, or the pack / memory-search query")
+    parser.add_argument(
+        "--k",
+        type=int,
+        default=None,
+        help="Search hits (ingest trial default 5; pack candidate pool default 128; memory-search default 8)",
+    )
+    parser.add_argument("--pack", type=Path, help="Pack retrieved context from an existing JSONL index")
+    parser.add_argument(
+        "--budget",
+        type=int,
+        default=DEFAULT_INPUT_BUDGET,
+        help=f"Total model input budget (default {DEFAULT_INPUT_BUDGET}, max {MAX_INPUT_BUDGET})",
+    )
+    parser.add_argument("--retrieved-budget", type=int, default=None, help="Override retrieved-material bucket")
+    parser.add_argument("--memory-budget", type=int, default=None, help="Override reserved verification-memory bucket")
+    parser.add_argument("--instruction-budget", type=int, default=None, help="Override reserved instruction bucket")
+    parser.add_argument("--chunks", type=str, default="", help="Comma-separated chunk ids to include when packing")
+    parser.add_argument("--pack-out", type=Path, default=None, help="Write the full packed context JSON")
+    parser.add_argument(
+        "--memory",
+        type=Path,
+        default=None,
+        help=f"Verification memory JSONL (default {DEFAULT_MEMORY_PATH} when it exists, or for memory commands)",
+    )
+    parser.add_argument("--no-memory", action="store_true", help="Do not attach verification memory when packing")
+    parser.add_argument("--memory-k", type=int, default=DEFAULT_MEMORY_K, help="Memory candidate pool when packing")
+    parser.add_argument("--memory-write", action="store_true", help="Append or upsert a memory item")
+    parser.add_argument("--memory-search", action="store_true", help="Search verification memory")
+    parser.add_argument("--memory-list", action="store_true", help="List verification memory items")
+    parser.add_argument(
+        "--memory-seed-samples",
+        action="store_true",
+        help="Write labeled OpenTitan I2C sample fixtures into the memory store",
+    )
+    parser.add_argument("--memory-type", choices=MEMORY_TYPES, default=None, help="Memory item type for write/list")
+    parser.add_argument("--title", type=str, default="", help="Memory item title")
+    parser.add_argument("--text", type=str, default="", help="Memory item text (or use --from-file)")
+    parser.add_argument("--from-file", type=Path, default=None, help="Read memory text from a plain-text log or note (not a waveform)")
+    parser.add_argument("--path", type=Path, default=None, help="Citation path for --memory-write")
+    parser.add_argument("--start-line", type=int, default=None, help="Citation start line (1-based)")
+    parser.add_argument("--end-line", type=int, default=None, help="Citation end line (inclusive)")
+    parser.add_argument("--tags", type=str, default="", help="Comma-separated memory tags")
+    parser.add_argument("--symbols", type=str, default="", help="Comma-separated symbol names")
+    parser.add_argument("--item-id", type=str, default="", help="Optional stable memory id (default: hash of type/path/lines/title)")
+    parser.add_argument("--sample", action="store_true", help="Mark a written memory item as a sample fixture")
+    args = parser.parse_args()
+
+    memory_cmds = (args.memory_write, args.memory_search, args.memory_list, args.memory_seed_samples)
+    if sum(bool(flag) for flag in memory_cmds) > 1:
+        parser.error("choose only one of --memory-write, --memory-search, --memory-list, --memory-seed-samples")
+    if any(memory_cmds) and args.pack:
+        parser.error("memory write/search/list/seed cannot be combined with --pack")
+
+    if args.memory_write:
+        if not args.memory_type:
+            parser.error("--memory-write requires --memory-type")
+        _cmd_memory_write(args)
+        return
+    if args.memory_search:
+        _cmd_memory_search(args)
+        return
+    if args.memory_list:
+        _cmd_memory_list(args)
+        return
+    if args.memory_seed_samples:
+        _cmd_memory_seed(args)
+        return
+
+    if args.pack:
+        explicit = [part.strip() for part in args.chunks.split(",") if part.strip()]
+        if not args.query and not explicit:
+            parser.error("--pack requires --query or --chunks")
+        store = ChunkStore.load(args.pack)
+        result = pack_context(
+            store,
+            query=args.query,
+            chunks=explicit or None,
+            input_budget=args.budget,
+            retrieved_budget=args.retrieved_budget,
+            memory_budget=args.memory_budget,
+            instruction_budget=args.instruction_budget,
+            candidate_k=args.k if args.k is not None else DEFAULT_CANDIDATE_K,
+            memory_store=_resolve_pack_memory(args),
+            memory_k=args.memory_k,
+        )
+        _print_pack(result, args.pack_out)
+        return
+
+    if args.root is None:
+        parser.error("root is required unless --pack or a memory command is set")
+
+    store = ingest_tree(args.root)
+    store.dump(args.out)
+    print(json.dumps(store.stats(), ensure_ascii=False, indent=2))
+    print(f"wrote {args.out}")
+    if args.query:
+        k = args.k if args.k is not None else 5
+        print(f"\nsearch: {args.query}")
+        for score, chunk in store.search(args.query, k=k):
+            print(f"- {score:.2f}  {chunk.citation()}  tokens={chunk.tokens}")
+
+
+if __name__ == "__main__":
+    main()

@@ -1,0 +1,14 @@
+CITE: Theory of Operation > Functional Description > Controller Module (2) (doc/theory_of_operation.md:76-86)
+TYPE: spec
+----------------------------------------------------------------------
+- NAKOK (corresponds to [`FDATA.NAKOK`](registers.md#fdata), Not compatible with READB):
+Typically every byte transmitted must also receive an ACK signal, and the IP will raise an exception if no ACK is received.
+However, there are some I<sup>2</sup>C commands which do not require an ACK.
+In those cases this flag should be asserted with FBYTE indicating no ACK is expected and no interrupt should be raised if the ACK is not received.
+
+The Controller Module may proceed through all commands in the FMT FIFO as long as no exceptional event occurs.
+If the Controller Module receives an unexpected NACK, a bus timeout occurs, or arbitration is lost while the Controller Module is transmitting, the module halts.
+The module will not continue processing commands without software intervention.
+
+Note that a full RX FIFO does not stop command processing.
+Ensure the RX FIFO has enough space, else overflows can occur.

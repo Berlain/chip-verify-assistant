@@ -1,0 +1,6 @@
+SAMPLE FIXTURE — Verdi-exported text failure note (not a waveform / FSDB / VPD).
+Failure: i2c_target_stretch_timeout
+Time: 850000 ns
+Related signals: cio_scl_i=0, cio_scl_o=0, stretch_timeout=1, acq_fifo_full=1, stretch_predict_cnt_expired=1
+Message: Target held SCL low past TIMEOUT_CTRL.VAL. Controller FSM still sampled scl_i (cio_scl_i) low after the stretch-detect delay (1 output flop + t_r + input synchronizer).
+Source window: rtl/i2c_controller_fsm.sv clock-stretch detect, approximately lines 160-181.

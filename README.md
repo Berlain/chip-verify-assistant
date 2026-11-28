@@ -1,1 +1,112 @@
-# chip-verify-assistant
+# verif-assistant
+
+面向本地小模型（qwen3.8-27b）的芯片验证助手：用分层检索和验证记忆，把规格书、RTL 和 testbench 压进有限上下文预算，并带上引用。
+
+一期范围是验证助手，不是闭环：查规格、定位相关代码、给下一步建议。运行时只指向本地模型，不调用外部云端模型。公司环境离线：索引、打包、验证记忆和 MCP 工具都在本机完成，不访问外网，也不做云端 embedding。
+
+## 当前进度
+
+- 已完成 OpenTitan I2C 的规格 / SystemVerilog 导入和带引用索引
+- 已完成按 32K（上限 64K）预算打包检索上下文；每条打包结果都带路径和行号引用
+- 已完成验证记忆的读写与按预算打包（结论、失败用例、VCS/工具文本结果）；原始波形 / FSDB 不会进入记忆或模型
+- 已完成本地 MCP stdio 服务，供 Claude Code / DeepSeek Harness 调用同一套工具；服务本身不调用任何模型。Harness 应把打包上下文发给本地 qwen3.8-27b
+- 已完成 OpenTitan I2C 一期三项验收（查规格 / 定位代码 / 下一步建议），写在 [docs/acceptance-i2c.md](docs/acceptance-i2c.md)；答案严格来自 32K 打包上下文，不是云端模型输出
+
+## 导入索引
+
+```bash
+cd /path/to/verif-assistant
+PYTHONPATH=src python3 -m ingest.cli data/opentitan/hw/ip/i2c \
+  --out data/index/i2c_chunks.jsonl \
+  --query "target clock stretching" --k 8
+```
+
+验收语料使用 [OpenTitan](https://github.com/lowRISC/opentitan) 的 I2C IP（文档、RTL、DV 在一起）。请自行克隆到 `data/opentitan/`，该目录不会进入本仓库。
+
+## 按预算打包检索
+
+默认输入预算 32K tokens，按约 20K 检索材料 / 6K 验证记忆 / 6K 系统与任务说明划分。`--budget 64000` 会按同一比例放大三个桶（也可用 `--retrieved-budget` 等单独覆盖）。另有 8K 留给模型输出，打包器不会占用。不会去填满模型官方的 256K 窗口。
+
+```bash
+cd /path/to/verif-assistant
+PYTHONPATH=src python3 -m ingest.cli \
+  --pack data/index/i2c_chunks.jsonl \
+  --query "target clock stretching" \
+  --budget 32000
+```
+
+若 `data/memory/verif_memory.jsonl` 存在，打包时会自动把相关记忆填进 6K 记忆桶；也可用 `--memory PATH` 指定，或 `--no-memory` 跳过。`--k` 在打包模式下表示检索候选条数（默认 128）。`--pack-out packed.json` 可写出带全文的打包结果。
+
+## 验证记忆
+
+记忆只保存三类带引用的文本条目：已确认结论（`conclusion`）、失败用例（`failing_case`）、工具检查结果（`tool_result`，例如 VCS 编译/仿真日志，或 Verdi 导出的文本失败说明）。原始波形（FSDB / VPD / VCD 等）会被拒绝，不会写入记忆，也不会送进模型。
+
+默认存储文件是 `data/memory/verif_memory.jsonl`。
+
+写入一条结论：
+
+```bash
+PYTHONPATH=src python3 -m ingest.cli --memory-write \
+  --memory-type conclusion \
+  --title "Target stretches SCL in three documented cases" \
+  --text "A target pauses a transaction by holding SCL low. ..." \
+  --path doc/theory_of_operation.md \
+  --start-line 185 --end-line 191 \
+  --tags "target,clock-stretching" \
+  --symbols "SCL,acq_stretch"
+```
+
+从纯文本日志写入工具结果（不要传入波形文件）：
+
+```bash
+PYTHONPATH=src python3 -m ingest.cli --memory-write \
+  --memory-type tool_result \
+  --from-file data/memory/samples/sim/i2c_target_stretch_timeout.log \
+  --title "VCS sim log: i2c_target_stretch_timeout" \
+  --tags "vcs,sim"
+```
+
+检索、列出，以及写入带标注的 OpenTitan I2C 示例条目：
+
+```bash
+PYTHONPATH=src python3 -m ingest.cli --memory-search --query "target clock stretching" --k 8
+PYTHONPATH=src python3 -m ingest.cli --memory-list
+PYTHONPATH=src python3 -m ingest.cli --memory-seed-samples
+```
+
+## 接入 Claude Code / DeepSeek Harness（本地 MCP）
+
+本仓库提供一个 **stdio MCP 服务**（标准库实现，无需安装 MCP SDK，也不访问外网）。工具包括 `search_chunks`、`pack_context`、`memory_search` / `memory_write` / `memory_list`、`get_budget`。服务本身 **不会** 调用 Claude、DeepSeek 或任何云端模型；在公司离线环境里，由 harness 把打包上下文发给本地 qwen3.8-27b。
+
+启动：
+
+```bash
+cd /path/to/verif-assistant
+./scripts/verif-mcp
+# 或：PYTHONPATH=src python3 -m verif_mcp
+```
+
+Claude Code 可直接使用仓库根目录的 `.mcp.json`。若工作目录不是本仓库，请把 `args` 换成 `scripts/verif-mcp` 的绝对路径。Claude Desktop 示例见 `configs/mcp/claude_desktop_config.snippet.json`。
+
+DeepSeek Harness 的注册方式因版本而异：可以把同一份 `mcpServers` JSON（`configs/mcp/deepseek-harness.mcp.json`）导入 MCP 连接器或放到 `.dsh/mcp.json`；也可以按官方 `@deepseek-ai/dsh-mcp-client` 插件行写入 `cordis.patch.yml`（示例 `configs/mcp/deepseek-harness.cordis.patch.yml`）。请以本机 DSH 文档为准。
+
+Harness 侧的模型地址应指向本地 Qwen，例如：
+
+```bash
+export QWEN_BASE_URL=http://127.0.0.1:8000/v1
+export QWEN_MODEL=qwen3.8-27b
+```
+
+更完整的说明、工具列表和注意事项见 [docs/mcp.md](docs/mcp.md)。
+
+本地冒烟测试（不启动 Claude Code / DeepSeek，也不调用模型）：
+
+```bash
+cd /path/to/verif-assistant
+PYTHONPATH=src python3 -m verif_mcp.smoke
+```
+
+## 一期验收（OpenTitan I2C）
+
+三项验收任务（目标 clock stretching、控制器 FSM 与 `cio_scl_i`、Controller NACK handling）的打包统计、带引用的规格/代码结论和下一步验证建议，见 [docs/acceptance-i2c.md](docs/acceptance-i2c.md)。撰写时只使用默认 32K 预算下 `pack_context` 的结果；本地 qwen3.8-27b 若未运行，不会假装由模型作答。
+

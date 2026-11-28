@@ -1,0 +1,63 @@
+CITE: i2c_testplan (8) (data/i2c_testplan.hjson:565-624)
+TYPE: spec
+----------------------------------------------------------------------
+- Ensure that the TARGET_EVENTS.TX_PENDING bit goes high for new reads when the
+                TX_STRETCH_CTRL feature is enabled.
+              - Ensure that the target holds SCL low and does not continue the transfer until the
+                TARGET_EVENTS.TX_PENDING bit has cleared.
+            '''
+      stage: V2
+      tests: ["i2c_target_tx_stretch_ctrl"]
+    }
+    {
+      name: target_mode_nack_generation
+      desc: '''
+            Test Target-Mode automatic NACK generation, particularly around hardware features
+            such as:
+              - NACK when ACQFIFO is full.
+              - NACK when TARGET_TIMEOUT_CTRL threshold has elapsed.
+                - The timeout is measured against the cumulative stretching time within a single
+                  transaction. This accumulation resets at the end of the current transaction.
+                - All further bytes are NACK'd unconditionally, awaiting the end of the transaction.
+              - ACQDATA.{NACK,NACKSTART,NACKSTOP} is correctly recorded in the ACQFIFO.
+              - TARGET_NACK_COUNT recording the number of NACK'd bytes.
+              - NACK on address-byte from stretch-timeout (CTRL.NACK_ADDR_AFTER_TIMEOUT)
+
+            Stimulus
+              - Configure DUT/Agent to Target/Host mode respectively.
+              - Elicit clock stretching by
+                - Allowing the ACQFIFO to become full
+                - (reads) starving the TXFIFO for data
+              - Only read the ACQFIFO when it is full, possibly adding extra delays so
+                that new transactions while full will be automatically NACK'd
+
+            Checking:
+              - Check *all* bytes are NACK'd when the ACQFIFO is full.
+                - Address bytes are an exception, as they may/may not be be NACK'd depending
+                  on the configuration of CTRL.NACK_ADDR_AFTER_TIMEOUT.
+              - Check that NACKs are generated when the clock is stretched past the threshold
+                configured in TARGET_TIMEOUT_CTRL.
+                - Check that ACQDATA.NACK_STOP is set in this case.
+              - Check that ACQDATA.{NACK,NACKSTART} are set correctly when automatic NACKs have
+                space to add a new entry to the ACQFIFO.
+              - Check that ACQDATA.ABYTE contains the NACKd byte when automatic NACKs have space
+                to add a new entry to the ACQFIFO.
+              - Readback TARGET_NACK_COUNT to check that number of NACK'd bytes matches the
+                number observed by the Agent.
+            '''
+      stage: V2
+      tests: ["i2c_target_nack_acqfull", "i2c_target_nack_acqfull_addr", "i2c_target_nack_txstretch"]
+    }
+    {
+      name: host_mode_halt_on_nak
+      desc: '''
+            Test that the Halt-on-NACK feature operates correctly. This functionality is in-effect
+            when a Target NACKs a byte during a DUT-Controller Write Transfer, and the Byte-Formatted
+            FSM halts awaiting software to intervene.
+              - The active transaction should be halted whenever a NACK is observed (except if the
+                FMTFIFO entry had the NAKOK bit set).
+              - Upon halting in response to observing a NACK, the CONTROLLER_EVENTS.NACK bit is set,
+                and the 'controller_halt' interrupt is asserted.
+              - Software clearing (W1C) the CONTROLLER_EVENTS CSR also deasserts the 'controller_halt'
+                interrupt, and allows the FSM to continue the transfer.
+              - Upon continuation, the next entry from the FMTFIFO is popped.

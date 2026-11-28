@@ -1,0 +1,80 @@
+CITE: file i2c_reference_model (7) (dv/env/i2c_reference_model.sv:439-511)
+TYPE: testbench
+----------------------------------------------------------------------
+// Complete forming our expectations of DUT-Controller read items by capturing data read from the
+  // RXFIFO and adding it into the items created when we started a read xfer in the fmtfifo.
+  //
+  task rdata_read(bit [bus_params_pkg::BUS_DW-1:0] data);
+    if (`gmv(ral.ctrl.enablehost)) begin
+
+      // First, check if we need to wait for new data from a FMTFIFO write.
+      //
+      // 1) If read data count is 0, it means the transaction has not yet started.
+      //
+      // 2) If read data count is non-zero and equals the expected number of bytes while the stop
+      //    bit is not set, it means a chained read has been issued and we need to update the
+      //    expected transaction with the amount of data in the next item.
+      //
+      // 3) After the stop bit was set in the FMTFIFO, we won't pop any seq_items from the
+      //    pending queue until we have finished reading enough data bytes to complete the
+      //    length of the read transfer. Once we complete the read and push the item for checking,
+      //    'rdata_cnt' is reset to zero, and then we enter this block and pick up the start item
+      //    of the next read.
+      if (rdata_cnt == 0 ||                        // 1)
+          rdata_cnt == rd_pending_item.num_data && // 2)
+          !rd_pending_item.stop) begin             // 3)
+
+        // Block until a FMTFIFO-write creates a new item, then update our expectations.
+        wait(rd_pending_q.size() > 0 ||
+             cfg.under_reset); // for on-the-fly reset, immediately finish task to avoid blocking
+        if (cfg.under_reset) return;
+
+        begin
+          i2c_item temp_item = rd_pending_q.pop_front();
+          if (rdata_cnt == 0) begin
+            // If our bytecount is 0, this is the first item created by the FMTFIFO write, so take
+            // the item and acculuate read data into it directly. This item contains the address
+            // etc., and further items will only contain the expected byte count for chained reads,
+            // or a stop-indicator to end the transfer.
+            rd_pending_item = temp_item;
+          end else begin
+            // If 'rdata_cnt' is non_zero, then we have already received at least one item from
+            // the FMTFIFO, therefore we are in a chain read (RCONT).
+            // Update the expected number of bytes (so we keep capturing new bytes into the existing
+            // item), and the stop bit if the end of the read has been marked.
+            rd_pending_item.num_data = temp_item.num_data;
+            rd_pending_item.stop = temp_item.stop;
+          end
+        end
+
+      end
+
+      rd_pending_item.data_q.push_back(data);
+      rdata_cnt++;
+
+      // If we have completed a read transaction, push it to the 'controller_mode_rd_port'
+      if (rd_pending_item.num_data == rdata_cnt &&
+          rd_pending_item.stop) begin
+        rdata_cnt = 0;
+        rd_pending_item.data_ack_q.push_back(i2c_pkg::NACK);
+
+        push_complete_dut_controller_xfer(rd_pending_item);
+
+        // Zero-out the pending item, though we will soon drop it for a new
+        // item the next time we go around and pick up the new FMTFIFO write.
+        rd_pending_item.clear_all();
+      end else begin
+        rd_pending_item.data_ack_q.push_back(i2c_pkg::ACK);
+      end
+
+    end
+
+  endtask: rdata_read
+
+
+  // Push DUT-Controller completed transfers items to the 'exp_controller_mode_txn_q[$]' once we
+  // have completed capturing the transfer expectation based on FMTFIFO/RXFIFO accesses.
+
+
+
+######## MEMORY ########

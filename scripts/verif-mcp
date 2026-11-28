@@ -1,0 +1,9 @@
+#!/usr/bin/env bash
+# stdio MCP entrypoint. Resolves the repo root from this script so the
+# harness cwd does not matter. Never talks to the network or a model.
+set -euo pipefail
+ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
+export PYTHONPATH="${ROOT}/src${PYTHONPATH:+:${PYTHONPATH}}"
+export VERIF_ROOT="${VERIF_ROOT:-${ROOT}}"
+cd "${ROOT}"
+exec "${PYTHON:-python3}" -m verif_mcp "$@"

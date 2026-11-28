@@ -1,0 +1,4 @@
+CITE: Controller FSM detects target stretch on scl_i (cio_scl_i) (rtl/i2c_controller_fsm.sv:171-181)
+TYPE: conclusion
+----------------------------------------------------------------------
+The controller FSM does not see cio_scl_i by that name: i2c.sv ties cio_scl_i to i2c_controller_fsm.scl_i. Stretch is detected only after the host releases SCL and a minimum round-trip delay (output flop + t_r + 2-cycle synchronizer) has elapsed; if scl_i is still low, the target is stretching. thigh must be >= 4 so stretches are not missed. This is a sample fixture.

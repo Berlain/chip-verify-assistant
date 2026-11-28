@@ -1,0 +1,20 @@
+# Example DeepSeek Harness plugin row for @deepseek-ai/dsh-mcp-client.
+# Place as an insert in ~/.dsh/cordis.patch.yml or the project's
+# .dsh/cordis.patch.yml, then restart the harness. Confirm against your
+# installed dsh-mcp-client schema (stdio fields are command / args / env / cwd).
+#
+# The *model* endpoint is configured separately on the harness — see docs/mcp.md.
+# Point it at local qwen3.8-27b (QWEN_BASE_URL / QWEN_MODEL), not a cloud API.
+
+- insert:
+    - id: mcp-verif-assistant
+      name: "@deepseek-ai/dsh-mcp-client"
+      config:
+        serverName: verif-assistant
+        transport: stdio
+        command: bash
+        args:
+          - /ABSOLUTE/PATH/TO/verif-assistant/scripts/verif-mcp
+        cwd: /ABSOLUTE/PATH/TO/verif-assistant
+        env:
+          VERIF_ROOT: /ABSOLUTE/PATH/TO/verif-assistant

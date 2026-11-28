@@ -1,0 +1,26 @@
+CITE: Theory of Operation > Functional Description > Target Module > Target NACKs (doc/theory_of_operation.md:214-236)
+TYPE: spec
+----------------------------------------------------------------------
+#### Target NACKs
+
+When the Target Module replies with a NACK during the (N)ACK phase, it indicates that it is unable to accept the byte or command.
+The NACK response is sticky until the end of the transaction.
+In other words, once the Target Module issues its first NACK, it will NACK all subsequent bytes in the transaction, with one caveat.
+
+Assuming [`CTRL.NACK_ADDR_AFTER_TIMEOUT`](registers.md#ctrl--nack_addr_after_timeout) is 0, a matching address will always elicit an ACK response, which is required by SMBus.
+However, if the Target Module had already issued a NACK in this transaction, that byte will not be pushed to the ACQ FIFO.
+After committing to NACKing the transaction, the Target Module will leave SDA released high for all bits except the ACK of a matching address byte.
+
+The decision to NACK will show up in the ACQ FIFO by the end of the first transaction to be NACK'd.
+The final space in the ACQ FIFO is reserved for the STOP condition of a transaction, so in all cases where a `START` signal reached the ACQ FIFO, that first NACK'd transaction will always end with a `NACK_STOP` signal.
+For write transactions, the particular NACK'd data byte will also be in the ACQ FIFO if there was space.
+
+If software does not handle any persisting issues that caused NACKing and the next transaction leads to the Target Module NACKing again, all associated data will be dropped while the ACQ FIFO is full.
+
+The decision to NACK the transaction can occur for any of the following reasons:
+- A timeout after stretching the clock
+  - If enabled by [`TARGET_TIMEOUT_CTRL`](registers.md#target_timeout_ctrl)
+- Bus arbitration for the target was lost, such as during SMBus ARP broadcast commands
+- The controller's SCL low period is detected to be too short for a response
+- Software directed the Target Module to NACK
+  - Software has some control if ACK Control Mode is enabled
