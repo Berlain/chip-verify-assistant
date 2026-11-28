@@ -18,3 +18,13 @@ data/memory/samples/c1_fixture_memory.jsonl
 
 # B2 opt-in NACK conclusion fixture (do not overwrite default memory)
 data/memory/samples/nack_fixture_memory.jsonl
+
+# Opensim prototype build/out and fixture memory (do not overwrite default memory)
+sim/work/
+sim/build/
+sim/out/
+sim/tb/generated/
+*.vcd
+*.fst
+data/memory/samples/opensim_fixture_memory.jsonl
+notes/opensim-loop/
