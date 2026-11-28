@@ -16,6 +16,14 @@ def _clean_heading(text: str) -> str:
     return re.sub(r"\s+", " ", text)
 
 
+def _body_after_heading(body: str) -> str:
+    """Return section text with the leading markdown heading line removed."""
+    lines = (body or "").splitlines()
+    if lines and _HEADING_RE.match(lines[0]):
+        return "\n".join(lines[1:]).strip()
+    return (body or "").strip()
+
+
 def _split_oversized(text: str, start_line: int, base_title: str) -> list[tuple[str, int, int, str]]:
     """Return (title, start, end, body) pieces, splitting long sections."""
     lines = text.splitlines()
@@ -108,6 +116,11 @@ def chunk_markdown(path: Path, rel_path: str, source_type: str = "spec") -> list
 
     for idx, (title, start, end, body) in enumerate(sections):
         if not body:
+            continue
+        # Skip heading-only parents (e.g. "Controller Module Operations" with
+        # no body before the first child). Children already carry the parent
+        # trail in their title; packing a 5-token title wastes budget.
+        if _HEADING_RE.match(body.splitlines()[0] if body.splitlines() else "") and not _body_after_heading(body):
             continue
         chunks.append(
             Chunk(

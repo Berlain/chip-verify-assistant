@@ -14,8 +14,8 @@ from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any, Iterable, Sequence
 
-from .chunk import _TOKEN_RE, estimate_tokens
-from .store import _title_boost
+from .chunk import estimate_tokens
+from .tokens import index_tokens, query_terms, title_boost
 
 DEFAULT_MEMORY_PATH = Path("data/memory/verif_memory.jsonl")
 MEMORY_TYPES = ("conclusion", "failing_case", "tool_result")
@@ -48,17 +48,8 @@ def is_waveform_path(path: Path | str) -> bool:
 
 
 def _index_tokens(text: str) -> list[str]:
-    """Word tokens, plus underscore-separated parts (i2c_target_stretch_timeout)."""
-    out: list[str] = []
-    for tok in _TOKEN_RE.findall(text.lower()):
-        if not (tok.isalnum() or tok[:1].isalpha() or tok[:1] == "_"):
-            continue
-        out.append(tok)
-        if "_" in tok:
-            for part in tok.split("_"):
-                if part and (part.isalnum() or part[:1].isalpha()):
-                    out.append(part)
-    return out
+    """Word tokens, underscore parts, and light stems (stretch/stretching)."""
+    return index_tokens(text)
 
 
 def _utc_now() -> str:
@@ -343,11 +334,7 @@ class MemoryStore:
     def search(self, query: str, k: int = 8) -> list[tuple[float, MemoryItem]]:
         import math
 
-        q_terms = [
-            t.lower()
-            for t in _TOKEN_RE.findall(query)
-            if t.isalnum() or t[:1].isalpha() or t[:1] == "_"
-        ]
+        q_terms = query_terms(query)
         if not q_terms or not self.items:
             return []
         n = len(self.items)
@@ -363,7 +350,7 @@ class MemoryStore:
                 denom = tf + 1.2 * (1 - 0.75 + 0.75 * dl / avgdl)
                 scores[doc_id] += idf * (tf * 2.2) / denom
         for doc_id in list(scores):
-            scores[doc_id] += _title_boost(self.items[doc_id].title, q_terms)
+            scores[doc_id] += title_boost(self.items[doc_id].title, query)
         if k < 1:
             return []
         ranked = sorted(scores.items(), key=lambda x: x[1], reverse=True)[:k]
@@ -613,4 +600,64 @@ def seed_sample_memory(store: MemoryStore) -> list[MemoryItem]:
             extras={"sample": True, "tool": "verdi_text_export", "not_waveform": True},
         )
     )
+    written.extend(seed_nack_memory(store, persist=True))
     return written
+
+
+# Documented Controller NACK handling, cited from the in-repo Theory of Operation.
+# This is a curated spec summary, not a lab-confirmed failure and not a
+# stretch-timeout sample log.
+_NACK_CONCLUSION_TEXT = (
+    "From the I2C Theory of Operation (documented IP behavior, not a lab failure "
+    "and not a stretch-timeout sample log): if the Controller Module transmits a "
+    "byte and the 9th bit is a NACK from the Target/Bus, the controller_halt "
+    "interrupt is usually asserted (modulo FDATA.NAKOK). While controller_halt is "
+    "asserted, the Controller FSM halts until CONTROLLER_EVENTS.NACK is cleared. "
+    "Software typically either (1) ends the transaction by setting "
+    "CTRL.ENABLEHOST to 0 and clearing the FIFOs, or (2) clears the FIFOs and "
+    "starts a new transfer without ending the transaction, writing a new FMTFIFO "
+    "entry with FDATA.START set to create a repeated start. Software should then "
+    "clear CONTROLLER_EVENTS.NACK. controller_halt is a CIP status type and does "
+    "not clear by writing INTR_STATE.CONTROLLER_HALT; all contributing "
+    "CONTROLLER_EVENTS bits must be cleared. If software is slow, "
+    "HOST_NACK_HANDLER_TIMEOUT can automatically end the transaction with a STOP "
+    "and halt again in idle, setting CONTROLLER_EVENTS.UNHANDLED_NACK_TIMEOUT "
+    "(which also holds controller_halt until cleared). On the first unexpected "
+    "NACK halt the transaction is still ongoing and SCL is held low; after a "
+    "NACK-handling timeout or ENABLEHOST being cleared, a STOP is sent and the "
+    "FSM halts in bus idle with SDA and SCL released."
+)
+
+
+def seed_nack_memory(store: MemoryStore, *, persist: bool = True) -> list[MemoryItem]:
+    """Upsert a cited Controller NACK handling conclusion.
+
+    Facts are taken from doc/theory_of_operation.md:88-110 only. This is not a
+    stretch-timeout fixture and must not be treated as a confirmed silicon
+    failure.
+    """
+    item = store.write(
+        "conclusion",
+        _NACK_CONCLUSION_TEXT,
+        "doc/theory_of_operation.md",
+        88,
+        110,
+        title="Controller halt-on-NACK and software recovery",
+        tags=["controller", "nack", "halt", "host-nack-handler", "from-spec"],
+        symbols=[
+            "controller_halt",
+            "CONTROLLER_EVENTS.NACK",
+            "FDATA.NAKOK",
+            "CTRL.ENABLEHOST",
+            "FDATA.START",
+            "HOST_NACK_HANDLER_TIMEOUT",
+            "UNHANDLED_NACK_TIMEOUT",
+        ],
+        extras={
+            "from_spec": True,
+            "not_stretch_timeout_log": True,
+            "confirmed_lab_result": False,
+        },
+        persist=persist,
+    )
+    return [item]

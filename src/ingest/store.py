@@ -5,29 +5,15 @@ import math
 from collections import defaultdict
 from pathlib import Path
 
-from .chunk import Chunk, _TOKEN_RE
+from .chunk import Chunk
+from .tokens import index_tokens, path_boost, query_terms, title_boost
 
+# TOC / directory pages stay searchable but lose to real clauses.
+_TOC_SCORE_FACTOR = 0.08
 
-# Small additive boosts on top of BM25, not a ranking overhaul. Query terms (and
-# the full query phrase) in a heading are a strong relevance signal; without
-# this, lexical body matches can bury the Theory of Operation section whose
-# title is the query itself.
-_TITLE_PHRASE_BOOST = 2.5
-_TITLE_TERM_BOOST = 0.6
-
-
+# Back-compat alias for older imports.
 def _title_boost(title: str, q_terms: list[str]) -> float:
-    if not title or not q_terms:
-        return 0.0
-    title_l = title.lower()
-    boost = 0.0
-    phrase = " ".join(q_terms)
-    if phrase and phrase in title_l:
-        boost += _TITLE_PHRASE_BOOST
-    for term in set(q_terms):
-        if term and term in title_l:
-            boost += _TITLE_TERM_BOOST
-    return boost
+    return title_boost(title, " ".join(q_terms))
 
 
 class ChunkStore:
@@ -41,11 +27,16 @@ class ChunkStore:
             doc_id = len(self.chunks)
             self.chunks.append(chunk)
             tf: dict[str, int] = defaultdict(int)
-            for tok in _TOKEN_RE.findall(chunk.text.lower()):
-                if tok.isalnum() or (tok[:1].isalpha() or tok[:1] == "_"):
-                    tf[tok] += 1
+            for tok in index_tokens(chunk.text):
+                tf[tok] += 1
+            # Title and path are strong cues (vseq file names, testplan names).
+            for tok in index_tokens(chunk.title or ""):
+                tf[tok] += 2
+            for tok in index_tokens(chunk.path or ""):
+                tf[tok] += 2
             for sym in chunk.symbols:
-                tf[sym.lower()] += 2
+                for tok in index_tokens(sym):
+                    tf[tok] += 2
             for tok, count in tf.items():
                 self._postings[tok][doc_id] += count
                 self._df[tok] += 1
@@ -69,11 +60,7 @@ class ChunkStore:
         return None
 
     def search(self, query: str, k: int = 8) -> list[tuple[float, Chunk]]:
-        q_terms = [
-            t.lower()
-            for t in _TOKEN_RE.findall(query)
-            if t.isalnum() or t[:1].isalpha() or t[:1] == "_"
-        ]
+        q_terms = query_terms(query)
         if not q_terms or not self.chunks:
             return []
         n = len(self.chunks)
@@ -90,7 +77,12 @@ class ChunkStore:
                 denom = tf + 1.2 * (1 - 0.75 + 0.75 * dl / avgdl)
                 scores[doc_id] += idf * (tf * 2.2) / denom
         for doc_id in list(scores):
-            scores[doc_id] += _title_boost(self.chunks[doc_id].title, q_terms)
+            chunk = self.chunks[doc_id]
+            scores[doc_id] += title_boost(chunk.title, query)
+            scores[doc_id] += path_boost(chunk.path, query)
+            # Directory / TOC pages must not drown clause retrieval.
+            if (chunk.extras or {}).get("page_kind") == "toc":
+                scores[doc_id] *= _TOC_SCORE_FACTOR
         if k < 1:
             return []
         ranked = sorted(scores.items(), key=lambda x: x[1], reverse=True)[:k]

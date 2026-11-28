@@ -12,8 +12,10 @@ from .memory import (
     MEMORY_TYPES,
     MemoryStore,
     reject_waveform,
+    seed_nack_memory,
     seed_sample_memory,
 )
+from .testplan import chunk_testplan
 from .pack import DEFAULT_CANDIDATE_K, DEFAULT_INPUT_BUDGET, MAX_INPUT_BUDGET, pack_context
 from .store import ChunkStore
 from .systemverilog import chunk_systemverilog
@@ -32,6 +34,8 @@ def classify(path: Path) -> tuple[str, str] | None:
             return "testbench", "sv"
         return "rtl", "sv"
     if suffix in {".hjson", ".json"} and "data" in parts:
+        if "testplan" in path.name.lower():
+            return "spec", "testplan"
         return "spec", "md-as-text"
     return None
 
@@ -56,6 +60,8 @@ def ingest_tree(root: Path, rel_base: str | None = None) -> ChunkStore:
                 chunks = chunk_markdown(path, rel, source_type)
         elif kind == "md-as-text":
             chunks = chunk_markdown(path, rel, source_type)
+        elif kind == "testplan":
+            chunks = chunk_testplan(path, rel, source_type)
         else:
             chunks = chunk_systemverilog(path, rel, source_type)
         store.add(chunks)
@@ -199,6 +205,15 @@ def _cmd_memory_seed(args) -> None:
         print(f"- {item.memory_type:<14}  {item.citation()}")
 
 
+def _cmd_memory_seed_nack(args) -> None:
+    store = MemoryStore.load(_memory_path(args))
+    items = seed_nack_memory(store)
+    print(json.dumps(store.stats(), ensure_ascii=False, indent=2))
+    print(f"\nupserted {len(items)} NACK conclusion item(s) into {store.path}")
+    for item in items:
+        print(f"- {item.memory_type:<14}  {item.citation()}")
+
+
 def _cmd_memory_ingest_log(args) -> None:
     if not args.from_file:
         raise SystemExit("--memory-ingest-log requires --from-file")
@@ -278,6 +293,14 @@ def main() -> None:
         action="store_true",
         help="Write labeled OpenTitan I2C sample fixtures into the memory store",
     )
+    parser.add_argument(
+        "--memory-seed-nack",
+        action="store_true",
+        help=(
+            "Upsert the cited Controller NACK handling conclusion "
+            "(ToO doc/theory_of_operation.md:88-110); does not replace the store"
+        ),
+    )
     parser.add_argument("--memory-type", choices=MEMORY_TYPES, default=None, help="Memory item type for write/list")
     parser.add_argument("--title", type=str, default="", help="Memory item title")
     parser.add_argument("--text", type=str, default="", help="Memory item text (or use --from-file)")
@@ -310,12 +333,13 @@ def main() -> None:
         args.memory_search,
         args.memory_list,
         args.memory_seed_samples,
+        args.memory_seed_nack,
         args.memory_ingest_log,
     )
     if sum(bool(flag) for flag in memory_cmds) > 1:
         parser.error(
             "choose only one of --memory-write, --memory-search, --memory-list, "
-            "--memory-seed-samples, --memory-ingest-log"
+            "--memory-seed-samples, --memory-seed-nack, --memory-ingest-log"
         )
     if any(memory_cmds) and args.pack:
         parser.error("memory write/search/list/seed/ingest-log cannot be combined with --pack")
@@ -333,6 +357,9 @@ def main() -> None:
         return
     if args.memory_seed_samples:
         _cmd_memory_seed(args)
+        return
+    if args.memory_seed_nack:
+        _cmd_memory_seed_nack(args)
         return
     if args.memory_ingest_log:
         _cmd_memory_ingest_log(args)
