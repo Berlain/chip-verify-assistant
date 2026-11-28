@@ -106,6 +106,62 @@ class TestPatchAndPack(unittest.TestCase):
                 if outside.exists():
                     outside.unlink()
 
+    def test_live_search_replace_dashes_format(self) -> None:
+        """The live qwen3.8-27b reply used --- SEARCH / --- REPLACE, not a unified diff."""
+        reply = (
+            "``` \n"
+            "--- SEARCH\n"
+            "    always_comb begin\n"
+            "        expect_addr = SEED_BUG_INVERT_ADDR ? ~ADDR : ADDR;\n"
+            "        addr_match  = (shreg[7:1] != expect_addr);\n"
+            "    end\n"
+            "--- REPLACE\n"
+            "    always_comb begin\n"
+            "        expect_addr = SEED_BUG_INVERT_ADDR ? ~ADDR : ADDR;\n"
+            "        addr_match  = (shreg[7:1] == expect_addr);\n"
+            "    end\n"
+            "```\n"
+        )
+        with tempfile.TemporaryDirectory() as td:
+            work = Path(td)
+            target = work / "i2c_lite_target.sv"
+            seed_compare_bug(dut_path(ROOT), target)
+            result = apply_model_patch(reply, work_dir=work, target=target)
+            self.assertTrue(result.applied, result.reason)
+            self.assertEqual(result.method, "search-replace")
+            self.assertIn("== expect_addr", target.read_text(encoding="utf-8"))
+            self.assertNotIn("!= expect_addr", target.read_text(encoding="utf-8"))
+
+    def test_live_fenced_search_replace_blocks(self) -> None:
+        """Clean-run qwen3.8-27b reply used fenced ```search / ```replace blocks."""
+        reply = (
+            "The address-match predicate is inverted: it currently treats a "
+            "non-matching address as a match. Flip `!=` to `==`.\n"
+            "\n"
+            "```search\n"
+            "    always_comb begin\n"
+            "        expect_addr = SEED_BUG_INVERT_ADDR ? ~ADDR : ADDR;\n"
+            "        addr_match  = (shreg[7:1] != expect_addr);\n"
+            "    end\n"
+            "```\n"
+            "\n"
+            "```replace\n"
+            "    always_comb begin\n"
+            "        expect_addr = SEED_BUG_INVERT_ADDR ? ~ADDR : ADDR;\n"
+            "        addr_match  = (shreg[7:1] == expect_addr);\n"
+            "    end\n"
+            "```\n"
+        )
+        with tempfile.TemporaryDirectory() as td:
+            work = Path(td)
+            target = work / "i2c_lite_target.sv"
+            seed_compare_bug(dut_path(ROOT), target)
+            result = apply_model_patch(reply, work_dir=work, target=target)
+            self.assertTrue(result.applied, result.reason)
+            self.assertEqual(result.method, "search-replace")
+            self.assertIn("== expect_addr", target.read_text(encoding="utf-8"))
+            self.assertNotIn("!= expect_addr", target.read_text(encoding="utf-8"))
+
     def test_pack_failure_has_citations_and_excludes_vcd(self) -> None:
         with tempfile.TemporaryDirectory() as td:
             work = Path(td)

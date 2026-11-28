@@ -23,7 +23,7 @@ class PatchApplyResult:
 
 _FENCE_RE = re.compile(r"```(?:diff|patch|systemverilog|verilog|sv|text)?\s*([\s\S]*?)```", re.I)
 _SEARCH_RE = re.compile(
-    r"(?:<<<<<<< SEARCH|--- SEARCH ---|SEARCH:)\s*\n([\s\S]+?)\n(?:=======|======= REPLACE|--- REPLACE ---|REPLACE:)\s*\n([\s\S]+?)(?:\n>>>>>>> REPLACE|\n--- END ---|\Z)",
+    r"(?:<<<<<<< SEARCH|--- SEARCH(?:\s+---)?|SEARCH:)\s*\n([\s\S]+?)\n(?:=======|======= REPLACE|--- REPLACE(?:\s+---)?|REPLACE:)\s*\n([\s\S]+?)(?:\n>>>>>>> REPLACE|\n--- END ---|\Z)",
     re.I,
 )
 
@@ -37,7 +37,8 @@ def _extract_candidates(reply: str) -> list[str]:
 
 
 def _looks_like_diff(text: str) -> bool:
-    return bool(re.search(r"(?m)^(--- |\+\+\+ |@@ )", text))
+    # Require a hunk or a +++ file header. A lone "--- SEARCH" line is not a diff.
+    return bool(re.search(r"(?m)^(\+\+\+ |@@ )", text))
 
 
 def _safe_under(path: Path, root: Path) -> bool:
@@ -103,19 +104,50 @@ def _apply_unified_diff(diff_text: str, work_dir: Path, default_file: Path) -> P
     return PatchApplyResult(True, "unified-diff", "applied unified diff in the work copy", [str(default_file)])
 
 
-def _apply_search_replace(blob: str, target: Path) -> PatchApplyResult:
-    m = _SEARCH_RE.search(blob)
-    if not m:
-        return PatchApplyResult(False, "none", "no search/replace block", [])
-    old, new = m.group(1), m.group(2)
+# Fenced ```search / ```replace (used by qwen3.8-27b on the clean live run).
+_FENCED_SEARCH_REPLACE_RE = re.compile(
+    r"```search\s*\n([\s\S]*?)```\s*```replace\s*\n([\s\S]*?)```",
+    re.I,
+)
+
+
+def _iter_search_replace_pairs(text: str) -> list[tuple[str, str]]:
+    pairs: list[tuple[str, str]] = []
+    seen: set[tuple[str, str]] = set()
+
+    def add(old: str, new: str) -> None:
+        old, new = old.rstrip("\n"), new.rstrip("\n")
+        if old and new and (old, new) not in seen:
+            seen.add((old, new))
+            pairs.append((old, new))
+
+    for m in _SEARCH_RE.finditer(text or ""):
+        add(m.group(1), m.group(2))
+    for m in _FENCED_SEARCH_REPLACE_RE.finditer(text or ""):
+        add(m.group(1), m.group(2))
+    return pairs
+
+
+def _apply_search_replace_pair(old: str, new: str, target: Path) -> PatchApplyResult:
     text = target.read_text(encoding="utf-8")
     if old not in text:
-        # Try a whitespace-normalized match on a single occurrence of a short snippet.
         return PatchApplyResult(False, "none", "search text not found in the work copy", [])
     if text.count(old) != 1:
         return PatchApplyResult(False, "none", "search text is not unique in the work copy", [])
     target.write_text(text.replace(old, new, 1), encoding="utf-8")
     return PatchApplyResult(True, "search-replace", "applied unique search/replace in the work copy", [str(target)])
+
+
+def _apply_search_replace(blob: str, target: Path) -> PatchApplyResult:
+    pairs = _iter_search_replace_pairs(blob)
+    if not pairs:
+        return PatchApplyResult(False, "none", "no search/replace block", [])
+    last = PatchApplyResult(False, "none", "no search/replace block", [])
+    for old, new in pairs:
+        last = _apply_search_replace_pair(old, new, target)
+        if last.applied:
+            return last
+    return last
 
 
 def _apply_full_file(blob: str, target: Path) -> PatchApplyResult:
@@ -151,13 +183,19 @@ def apply_model_patch(reply: str, *, work_dir: Path, target: Path) -> PatchApply
         return PatchApplyResult(False, "none", "model reply was empty", [])
 
     last = PatchApplyResult(False, "none", "unrecognized patch format", [])
+    # Prefer paired search/replace from the full reply so fenced ```search / ```replace
+    # blocks are not split into unrelated fence bodies.
+    for old, new in _iter_search_replace_pairs(reply):
+        result = _apply_search_replace_pair(old, new, target)
+        if result.applied:
+            return result
+        last = result
     for cand in _extract_candidates(reply):
         if _looks_like_diff(cand):
             result = _apply_unified_diff(cand, work_dir, target)
             if result.applied:
                 return result
             last = result
-            continue
         result = _apply_search_replace(cand, target)
         if result.applied:
             return result

@@ -15,6 +15,7 @@ from __future__ import annotations
 import json
 import os
 import re
+import http.client
 import urllib.error
 import urllib.request
 from dataclasses import dataclass, field
@@ -74,37 +75,53 @@ def chat(
     timeout: int = DEFAULT_TIMEOUT,
     model: str | None = None,
     url: str | None = None,
+    max_tokens: int | None = 2048,
+    retries: int = 1,
 ) -> ChatResult:
     """Call DashScope-compatible chat completions. Never logs the key or headers."""
     key = _key()
     requested = resolve_model(model)
     url = url or DEFAULT_URL
-    payload = json.dumps(
-        {
-            "model": requested,
-            "messages": messages,
-            "temperature": 0.1,
-        }
-    ).encode("utf-8")
-    req = urllib.request.Request(
-        url,
-        data=payload,
-        method="POST",
-        headers={
-            "Content-Type": "application/json",
-            "Authorization": f"Bearer {key}",
-        },
-    )
-    try:
-        with urllib.request.urlopen(req, timeout=timeout) as resp:
-            body = resp.read().decode("utf-8")
-    except urllib.error.HTTPError as exc:
-        err = redact(exc.read().decode("utf-8", errors="replace")[:800])
-        raise LLMError(f"DashScope HTTP {exc.code}: {err}") from None
-    except urllib.error.URLError as exc:
-        raise LLMError(f"DashScope request failed: {redact(str(exc.reason))}") from None
-    except TimeoutError:
-        raise LLMError(f"DashScope request timed out after {timeout}s") from None
+    body_obj: dict[str, Any] = {
+        "model": requested,
+        "messages": messages,
+        "temperature": 0.1,
+    }
+    if max_tokens is not None:
+        body_obj["max_tokens"] = max_tokens
+    payload = json.dumps(body_obj).encode("utf-8")
+
+    last_err = "DashScope request failed"
+    attempts = max(1, retries + 1)
+    for attempt in range(1, attempts + 1):
+        req = urllib.request.Request(
+            url,
+            data=payload,
+            method="POST",
+            headers={
+                "Content-Type": "application/json",
+                "Authorization": f"Bearer {key}",
+            },
+        )
+        try:
+            with urllib.request.urlopen(req, timeout=timeout) as resp:
+                body = resp.read().decode("utf-8")
+            break
+        except urllib.error.HTTPError as exc:
+            err = redact(exc.read().decode("utf-8", errors="replace")[:800])
+            raise LLMError(f"DashScope HTTP {exc.code}: {err}") from None
+        except urllib.error.URLError as exc:
+            last_err = f"DashScope request failed: {redact(str(exc.reason))}"
+        except TimeoutError:
+            last_err = f"DashScope request timed out after {timeout}s"
+        except (http.client.RemoteDisconnected, http.client.IncompleteRead, OSError) as exc:
+            last_err = f"DashScope request failed: {type(exc).__name__}"
+        else:
+            last_err = "DashScope request failed"
+        if attempt >= attempts:
+            raise LLMError(last_err)
+    else:
+        raise LLMError(last_err)
     try:
         data = json.loads(body)
         content = data["choices"][0]["message"]["content"]

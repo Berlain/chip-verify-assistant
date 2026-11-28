@@ -165,7 +165,7 @@ def run_closed_loop(
         "Send I2C START + address 7'h42 + W, expect ACK on sda_oe, then STOP. "
         "Log with the [OPENSIM] prefix and finish with "
         "[OPENSIM] PASS test_generated_smoke or [OPENSIM] FAIL test_generated_smoke. "
-        "Do not invent ports. Return only SystemVerilog.\n\n"
+        "Do not invent ports. Keep the testbench under 120 lines. Return only SystemVerilog.\n\n"
         f"DUT (cited source; this is not a raw waveform):\n{cited}\n"
     )
     _write(artifacts / "01_autotb_prompt.txt", prompt)
@@ -210,7 +210,7 @@ def run_closed_loop(
             else:
                 autotb_method = "llm-unusable-fallback-template"
                 autotb_error = "model output was not a usable SystemVerilog testbench"
-        except LLMError as exc:
+        except (LLMError, TimeoutError, OSError) as exc:
             report.llm_invoked = True
             autotb_method = "llm-error-fallback-template"
             autotb_error = redact(str(exc))
@@ -394,7 +394,8 @@ def run_closed_loop(
             "slices with path:line citations), propose a MINIMAL RTL patch that "
             "fixes the failure. Do not dump or request raw waveforms (VCD/FST/FSDB). "
             "Do not invent files outside this working copy of the DUT. "
-            "Return a unified diff, or a SEARCH / REPLACE block, against "
+            "Return a unified diff, a --- SEARCH / --- REPLACE block, or "
+            "fenced ```search / ```replace blocks, against "
             "i2c_lite_target.sv.\n\n"
             f"{packed_text}\n"
         )
@@ -470,7 +471,7 @@ def run_closed_loop(
                             method="none",
                         )
                     )
-        except LLMError as exc:
+        except (LLMError, TimeoutError, OSError) as exc:
             report.llm_invoked = True
             err = redact(str(exc))
             _write(artifacts / "04_patch_error.txt", err)
