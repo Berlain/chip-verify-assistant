@@ -5,6 +5,7 @@ import json
 from pathlib import Path
 
 from .docs import chunk_html, chunk_markdown
+from .logs import LOG_KINDS, ingest_log
 from .memory import (
     DEFAULT_MEMORY_K,
     DEFAULT_MEMORY_PATH,
@@ -198,6 +199,30 @@ def _cmd_memory_seed(args) -> None:
         print(f"- {item.memory_type:<14}  {item.citation()}")
 
 
+def _cmd_memory_ingest_log(args) -> None:
+    if not args.from_file:
+        raise SystemExit("--memory-ingest-log requires --from-file")
+    try:
+        store = MemoryStore.load(_memory_path(args))
+        items = ingest_log(
+            store,
+            args.from_file,
+            kind=args.log_kind,
+            sample=bool(args.sample),
+        )
+    except ValueError as exc:
+        raise SystemExit(str(exc)) from exc
+    payload = {
+        "store": str(store.path),
+        "items": [item.to_record() for item in items],
+    }
+    print(json.dumps(payload, ensure_ascii=False, indent=2))
+    print(f"wrote {len(items)} tool_result item(s) to {store.path}")
+    for item in items:
+        sample = "  [sample]" if item.extras.get("sample") else ""
+        print(f"- {item.memory_type:<14}  {item.citation()}{sample}")
+
+
 def _resolve_pack_memory(args) -> MemoryStore | None:
     if args.no_memory:
         return None
@@ -264,13 +289,36 @@ def main() -> None:
     parser.add_argument("--symbols", type=str, default="", help="Comma-separated symbol names")
     parser.add_argument("--item-id", type=str, default="", help="Optional stable memory id (default: hash of type/path/lines/title)")
     parser.add_argument("--sample", action="store_true", help="Mark a written memory item as a sample fixture")
+    parser.add_argument(
+        "--memory-ingest-log",
+        action="store_true",
+        help=(
+            "Parse a VCS compile/sim log or Verdi-exported failure text and write one or more "
+            "tool_result items with path:line citations (rejects raw waveforms)"
+        ),
+    )
+    parser.add_argument(
+        "--log-kind",
+        choices=LOG_KINDS,
+        default="auto",
+        help="Log format for --memory-ingest-log (default: auto-detect vcs_compile, vcs_sim, or verdi_text)",
+    )
     args = parser.parse_args()
 
-    memory_cmds = (args.memory_write, args.memory_search, args.memory_list, args.memory_seed_samples)
+    memory_cmds = (
+        args.memory_write,
+        args.memory_search,
+        args.memory_list,
+        args.memory_seed_samples,
+        args.memory_ingest_log,
+    )
     if sum(bool(flag) for flag in memory_cmds) > 1:
-        parser.error("choose only one of --memory-write, --memory-search, --memory-list, --memory-seed-samples")
+        parser.error(
+            "choose only one of --memory-write, --memory-search, --memory-list, "
+            "--memory-seed-samples, --memory-ingest-log"
+        )
     if any(memory_cmds) and args.pack:
-        parser.error("memory write/search/list/seed cannot be combined with --pack")
+        parser.error("memory write/search/list/seed/ingest-log cannot be combined with --pack")
 
     if args.memory_write:
         if not args.memory_type:
@@ -285,6 +333,9 @@ def main() -> None:
         return
     if args.memory_seed_samples:
         _cmd_memory_seed(args)
+        return
+    if args.memory_ingest_log:
+        _cmd_memory_ingest_log(args)
         return
 
     if args.pack:

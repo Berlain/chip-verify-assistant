@@ -5,6 +5,7 @@ from __future__ import annotations
 from pathlib import Path
 from typing import Any
 
+from ingest.logs import LOG_KINDS, ingest_log
 from ingest.memory import MEMORY_TYPES, MemoryStore
 from ingest.pack import (
     DEFAULT_CANDIDATE_K,
@@ -270,3 +271,24 @@ class VerifTools:
         rec = item.to_record()
         rec["store"] = str(self.memory)
         return rec
+
+    def memory_ingest_log(
+        self,
+        from_file: str,
+        log_kind: str = "auto",
+        sample: bool = False,
+    ) -> dict[str, Any]:
+        if not (from_file or "").strip():
+            raise ValueError("memory_ingest_log requires from_file")
+        kind = (log_kind or "auto").strip().lower()
+        if kind not in LOG_KINDS:
+            raise ValueError(f"log_kind must be one of {LOG_KINDS}")
+        store = self._memory_store()
+        items = ingest_log(store, from_file, kind=kind, sample=bool(sample))
+        return {
+            "store": str(self.memory),
+            "log_kind": kind,
+            "sample": any(bool((it.extras or {}).get("sample")) for it in items),
+            "items": [it.to_record() for it in items],
+            "citations": [_cite_memory(it) for it in items],
+        }

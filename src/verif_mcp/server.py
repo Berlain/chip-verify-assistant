@@ -142,6 +142,29 @@ def _tool_schemas() -> list[dict[str, Any]]:
                 "required": ["memory_type"],
             },
         },
+        {
+            "name": "memory_ingest_log",
+            "description": (
+                "Parse a VCS compile log, VCS simulation log, or Verdi-exported "
+                "text failure note and write one or more tool_result memory items "
+                "with path+line citations. Raw waveforms (FSDB/VPD/VCD/etc.) are "
+                "rejected. log_kind defaults to auto-detect. Sample logs are "
+                "tagged so they are not treated as confirmed failures."
+            ),
+            "inputSchema": {
+                "type": "object",
+                "properties": {
+                    "from_file": {"type": "string"},
+                    "log_kind": {
+                        "type": "string",
+                        "enum": ["auto", "vcs_compile", "vcs_sim", "verdi_text"],
+                        "default": "auto",
+                    },
+                    "sample": {"type": "boolean", "default": False},
+                },
+                "required": ["from_file"],
+            },
+        },
     ]
 
 
@@ -230,6 +253,11 @@ def bind_tools(svc: VerifTools) -> dict[str, ToolHandler]:
             symbols=args.get("symbols"),
             from_file=args.get("from_file", "") or "",
             item_id=args.get("item_id", "") or "",
+            sample=bool(args.get("sample", False)),
+        ),
+        "memory_ingest_log": lambda args: svc.memory_ingest_log(
+            from_file=args.get("from_file", "") or "",
+            log_kind=args.get("log_kind", "auto") or "auto",
             sample=bool(args.get("sample", False)),
         ),
     }

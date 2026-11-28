@@ -66,6 +66,16 @@ PYTHONPATH=src python3 -m ingest.cli --memory-write \
   --tags "vcs,sim"
 ```
 
+解析 VCS 编译/仿真日志或 Verdi 导出的失败文本，并写入带引用的 `tool_result`（推荐走这条，以便下次打包能召回）：
+
+```bash
+PYTHONPATH=src python3 -m ingest.cli --memory-ingest-log \
+  --from-file data/memory/samples/sim/i2c_target_stretch_timeout.log \
+  --memory data/memory/samples/c1_fixture_memory.jsonl
+```
+
+完整命令、打包召回验证和格式假设见 [docs/log-ingest.md](docs/log-ingest.md)。
+
 检索、列出，以及写入带标注的 OpenTitan I2C 示例条目：
 
 ```bash

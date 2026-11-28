@@ -12,3 +12,6 @@ venv/
 .DS_Store
 .idea/
 .vscode/
+
+# C1 opt-in sample ingest output (do not overwrite default memory)
+data/memory/samples/c1_fixture_memory.jsonl
