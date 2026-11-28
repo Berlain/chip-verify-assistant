@@ -204,3 +204,60 @@ Programmer's Guide “Controller Module Operations” 在本包中**只有标题
 | 3. Controller NACK handling | `controller NACK handling` | 19959/20000 | 784/6000 | 是（halt 语义 + FSM Idle + host_may_nack vseq）；须与 target NACK 分开 | 全部有 | 未超 | **通过** |
 
 共同缺口：说明桶仍空（留给 harness 系统提示）；记忆桶因样例条目较短只用了约 0.7–0.8K；部分点名的 vseq / 寄存器章节因 20K 检索上限和多样性策略未进入对应包。本地 qwen3.8-27b 未运行，本文不是模型输出。
+
+---
+
+## DashScope 联网评测（2026-11-28）
+
+本次是对**已有打包上下文**的 **DashScope 联网评测**，不是离线本地 qwen3.8-27b 验收，也未改写上文的 pack-only 答案。三题均复用 `notes/acceptance-packs/` 中已有 retrieved / memory 备份，未重新打包。评测脚本在说明桶内加入了约 455 字符的系统提示（远低于预留 6K），要求只根据打包材料作答、引用 path:start-end、区分 sample fixture，并写出查规格 / 定位代码 / 下一步建议与 Gaps。
+
+| 项 | 值 |
+| --- | --- |
+| 日期 | 2026-11-28 19:27–19:37（Asia/Shanghai，UTC+8） |
+| API | `https://dashscope.aliyuncs.com/compatible-mode/v1`（OpenAI 兼容） |
+| 请求的模型 id | `qwen3.8-27b`（按用户给出的名称首次尝试，未先改名） |
+| 实际使用的模型 id | `qwen3.8-27b`（三次 HTTP 200；响应里的 `model` 字段同名） |
+| 参数 | `temperature=0`，`max_tokens=8000`，超时 600s；瞬时网络错误最多再试 2 次（本次未触发） |
+| 原始请求（无 Authorization）与响应 | `notes/acceptance-packs/dashscope-eval/` |
+| 可见答案摘录 | 同目录 `task*-answer-content.md`（完整响应含长段 `reasoning_content`，见 `task*-answer.md` / `task*-response.json`） |
+
+Token 用量（DashScope 返回）：
+
+| 任务 | prompt | completion（其中 reasoning） | total | 时延 | finish_reason |
+| --- | ---: | ---: | ---: | ---: | --- |
+| 1. target clock stretching | 28747 | 19488（14513） | 48235 | 197s | stop |
+| 2. cio_scl_i controller FSM | 29689 | 20310（15808） | 49999 | 249s | stop |
+| 3. controller NACK handling | 27791 | 18596（13195） | 46387 | 189s | stop |
+
+三次调用均成功。输入侧 prompt tokens 约 28–30K，落在默认 32K 输入预算附近。输出侧：模型默认开启 thinking，`max_tokens=8000` **并未限制 reasoning**，三次 completion 都到了约 18–20K（其中 13–15K 为 thinking）。可见答案本身均以 `stop` 结束，未见截断。这是联网 API 行为，不是打包失败。
+
+判定规则与上文 pack-only 相同：答案是否站得住、引用是否都在包内、有无编造未引用事实。已知打包缺口（testplan/ToO 切片不全、第 3 题缺少 NACK 记忆、说明桶原本为空、memory 检索无 stemming）本身不导致一期失败，但若伤害了模型作答会记在下面。
+
+### 任务 1：Target clock stretching — **通过**
+
+模型正确写出三种拉伸条件（地址后 / 写 (N)ACK 前 / 读时 controller ACK 后），以及 `acq_stretch`、`tx_stretch`、`TARGET_TIMEOUT_CTRL`、ACK Control Mode、`TARGET_EVENTS` 和 “正常拉伸不是 `scl_interference`、超时才报 `stretch_timeout`”。定位覆盖 `i2c_target_fsm` 的 Stretch* 状态、控制器 `stretch_idle_cnt` / `stretch_predict_cnt_expired` / `thigh >= 4`，以及 `i2c_target_tx_stretch_ctrl_vseq`、`i2c_target_nack_acqfull_addr_vseq` 和 testplan `host_mode_clock_stretching`。下一步建议与 pack-only 写的四条主路径一致，并补充了 coverage / glitch 状态边界。样例日志被明确标成 fixture，未当成真实失败。35 处 path:start-end 引用全部能在本包中精确对上。
+
+已知缺口的影响有限：ToO 中 Stretch Timeout / Bus Timeout 专节仍未进包，模型改用 CSR `TARGET_TIMEOUT_CTRL` 与中断章节，做法与 pack-only 相同；`i2c_host_stretch_timeout` vseq 正文仍不在包内，模型没有假装引用它。memory 对 stretch / stretching 无 stemming 未明显伤及本题（相关结论和 fixture 都打进了包）。
+
+### 任务 2：Controller FSM 与 `cio_scl_i` — **通过**
+
+模型抓住了开漏连接（`cio_scl_o` 恒 0、`cio_scl_en_o = ~scl_int`）、FSM 输出再打一拍 flop、内部时钟建议至少 24 倍线速、以及 `stretch_en && !scl_i` 计数、`stretch_cnt_threshold = 2 + t_r`、注释中的 round-trip 与 `thigh >= 4`。定位从顶层 `cio_scl_i` → `i2c_core.scl_i` 写到 FSM 的 `scl_i` / `scl_i_q` 与 `SetupStart` 保持等待。下一步建议覆盖开漏检查、拉伸检测窗口、timeout 边界、以及合法拉伸与 `scl_interference` 的区分。20 处引用全部在包内。
+
+比 pack-only 更谨慎的一点：模型写明本包**只看到**顶层到 `i2c_core.scl_i` 的连线，`i2c_core` 内部再接到 `i2c_controller_fsm.scl_i` 的完整例化未进包；记忆结论只作 sample fixture 线索，不当成真。这与包内容相符。轻微不足：没有像 pack-only 那样点名缺失的 `i2c_host_stretch_timeout` vseq，也没有把 “module clock ≥ 24×” 单独列为一条建议（规格里已写到）。多样性带进的 NACK halt 时 SCL 保持低被用作相关观察点，没有明显跑题或编造。
+
+### 任务 3：Controller NACK handling — **通过**
+
+halt 语义完整：第 9 位 NACK（受 `FDATA.NAKOK` 调节）→ `controller_halt` / `CONTROLLER_EVENTS.NACK`；status 中断不能靠写 `INTR_STATE.CONTROLLER_HALT` 清除；两条软件恢复路径（`CTRL.ENABLEHOST=0` 清 FIFO 并发 STOP，或先清 FIFO 再以 `FDATA.START` 做 repeated start）；`HOST_NACK_HANDLER_TIMEOUT` 超时自动 STOP 并置 `UNHANDLED_NACK_TIMEOUT`；第一次 halt 时事务未结束、SCL 拉低、SDA 释放。定位以 `i2c_controller_fsm` Idle 中的 `unhandled_unexp_nak_i` / `unhandled_nak_cnt_expired` → `ClockStop`，以及 `i2c_host_may_nack_vseq`（`val=5000`）为主路径，并专门用一节把 `i2c_target_nack_*`、ACQ `NACK_STOP`、`TARGET_NACK_COUNT` 划到 **target NACK**，避免混用。下一步建议覆盖最小 NACK 场景、两条恢复路径、超时、`NAKOK` 与 `READB` 不兼容。34 处引用全部在包内。
+
+已知缺口 **未伤害作答**：本包记忆全是 clock-stretch fixture，没有专门的 controller-NACK 记忆项；模型多次写明这些是 SAMPLE FIXTURE，不得当作真实 controller-NACK 失败单。Gaps 也记录了 testplan 切片是目标仲裁丢失、以及 `CONTROLLER_EVENTS` / `CTRL.ENABLEHOST` / `FDATA` 没有完整字段块。Programmer's Guide 几乎只有标题这一已知缺口，模型未单独点名，但不影响主结论。
+
+### 评测总览
+
+| 任务 | 查询 | API | 模型 id | 引用是否在包内 | 与 pack-only 是否相符 | 编造未引用事实 | 判定 |
+| --- | --- | --- | --- | --- | --- | --- | --- |
+| 1. 目标 clock stretching | `target clock stretching` | 成功 | `qwen3.8-27b` | 35/35 精确命中 | 是 | 未发现 | **通过** |
+| 2. 控制器 FSM 与 `cio_scl_i` | `cio_scl_i controller FSM` | 成功 | `qwen3.8-27b` | 20/20 精确命中 | 是（对 `i2c_core` 内连线更谨慎） | 未发现 | **通过** |
+| 3. Controller NACK handling | `controller NACK handling` | 成功 | `qwen3.8-27b` | 34/34 精确命中 | 是；正确区分 target NACK | 未发现 | **通过** |
+
+**结论：** 三次 DashScope 联网调用全部成功，模型 id 为 `qwen3.8-27b`。在已打包的 32K 上下文上，三道一期任务的可见答案均可视为通过。已知打包缺口没有单独把任一题打成失败。本文新增部分只记录这次联网评测，不替代、不覆盖上文的 pack-only 历史答案。
+

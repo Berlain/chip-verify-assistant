@@ -28,3 +28,9 @@ sim/tb/generated/
 *.fst
 data/memory/samples/opensim_fixture_memory.jsonl
 notes/opensim-loop/
+
+# Live cloud-eval artifacts (never commit keys; keep prompts and logs out)
+notes/acceptance-packs/dashscope-eval/*-request.json
+notes/acceptance-packs/dashscope-eval/*-response.json
+notes/acceptance-packs/dashscope-eval/*-request-meta.json
+notes/acceptance-packs/dashscope-eval/run.log

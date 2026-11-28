@@ -1,0 +1,105 @@
+{
+  "kind": "DashScope networked eval (not offline/local-Qwen acceptance)",
+  "started_at": "2026-11-28T19:27:09+08:00",
+  "timezone": "Asia/Shanghai (UTC+8)",
+  "base_url": "https://dashscope.aliyuncs.com/compatible-mode/v1",
+  "requested_model": "qwen3.8-27b",
+  "model_used": "qwen3.8-27b",
+  "first_model_error": null,
+  "max_tokens": 8000,
+  "temperature": 0,
+  "timeout_s": 600,
+  "tasks": [
+    {
+      "task_id": "task1-stretch",
+      "title": "任务 1：Target clock stretching（查规格为主，同时定位代码并给出下一步建议）",
+      "query": "target clock stretching",
+      "pack": "stretch",
+      "model": "qwen3.8-27b",
+      "max_tokens": 8000,
+      "temperature": 0,
+      "system_chars": 455,
+      "user_chars": 104764,
+      "saved_at": "2026-11-28T19:27:09+08:00",
+      "auth": "omitted",
+      "response_model_field": "qwen3.8-27b",
+      "http_status": 200,
+      "elapsed_s": 197,
+      "usage": {
+        "completion_tokens": 19488,
+        "completion_tokens_details": {
+          "reasoning_tokens": 14513
+        },
+        "prompt_tokens": 28747,
+        "prompt_tokens_details": {
+          "cached_tokens": 0,
+          "text_tokens": 28747
+        },
+        "total_tokens": 48235
+      },
+      "ok": true,
+      "answer_chars": 57689
+    },
+    {
+      "task_id": "task2-scl",
+      "title": "任务 2：Controller FSM 与 cio_scl_i（定位代码为主，同时查规格并给出下一步建议）",
+      "query": "cio_scl_i controller FSM",
+      "pack": "scl",
+      "model": "qwen3.8-27b",
+      "max_tokens": 8000,
+      "temperature": 0,
+      "system_chars": 455,
+      "user_chars": 108098,
+      "saved_at": "2026-11-28T19:30:26+08:00",
+      "auth": "omitted",
+      "response_model_field": "qwen3.8-27b",
+      "http_status": 200,
+      "elapsed_s": 249,
+      "usage": {
+        "completion_tokens": 20310,
+        "completion_tokens_details": {
+          "reasoning_tokens": 15808
+        },
+        "prompt_tokens": 29689,
+        "prompt_tokens_details": {
+          "cached_tokens": 0,
+          "text_tokens": 29689
+        },
+        "total_tokens": 49999
+      },
+      "ok": true,
+      "answer_chars": 56233
+    },
+    {
+      "task_id": "task3-nack",
+      "title": "任务 3：Controller NACK handling（下一步建议为主，同时查规格并定位代码）",
+      "query": "controller NACK handling",
+      "pack": "nack",
+      "model": "qwen3.8-27b",
+      "max_tokens": 8000,
+      "temperature": 0,
+      "system_chars": 455,
+      "user_chars": 104305,
+      "saved_at": "2026-11-28T19:34:35+08:00",
+      "auth": "omitted",
+      "response_model_field": "qwen3.8-27b",
+      "http_status": 200,
+      "elapsed_s": 189,
+      "usage": {
+        "completion_tokens": 18596,
+        "completion_tokens_details": {
+          "reasoning_tokens": 13195
+        },
+        "prompt_tokens": 27791,
+        "prompt_tokens_details": {
+          "cached_tokens": 0,
+          "text_tokens": 27791
+        },
+        "total_tokens": 46387
+      },
+      "ok": true,
+      "answer_chars": 55934
+    }
+  ],
+  "finished_at": "2026-11-28T19:37:45+08:00"
+}
