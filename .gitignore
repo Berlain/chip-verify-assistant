@@ -1,6 +1,16 @@
 # Third-party corpus (clone separately)
 data/opentitan/
 
+# Private or company-internal trees (never commit)
+private/
+company-html/
+
+# Local secret files. Placeholders such as configs/mcp/qwen.env.example stay tracked.
+.env
+.env.*
+*.env
+!*.env.example
+
 # Python
 __pycache__/
 *.py[cod]
