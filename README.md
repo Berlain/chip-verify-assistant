@@ -122,6 +122,8 @@ PYTHONPATH=src python3 -m verif_mcp.smoke
 
 公司离线环境的部署步骤、网络隔离要求和分层验收标准见 [docs/offline-deploy.md](docs/offline-deploy.md)。一期核心仍须在本地 qwen3.8-27b 上重跑 OpenTitan I2C 三题；联网评测不能代替离线验收。
 
+后续开发计划（当前状态，以及线 A、C2、真实网页校准和 B4）见 [docs/dev-plan.md](docs/dev-plan.md)。B1/B2 的打包前后对比、三题重跑命令和 NACK 记忆写入见 [docs/pack-recall.md](docs/pack-recall.md)。HTML 规格导入说明见 [docs/html-ingest.md](docs/html-ingest.md)。
+
 ## 开源仿真原型
 
 开源仿真原型（Verilator、合成 I2C-like 小 DUT 上的自动 TB / 回归 / 播种修 bug / 波形文本）见 [docs/opensim.md](docs/opensim.md)。闭环命令：`PYTHONPATH=src python3 -m opensim.cli closed-loop`（云端 `qwen3.8-27b` 替身小模型，Verilator 替身调试器；不是离线本地 Qwen 验收，也不是 VCS/Verdi 兼容证明）。这不是 VCS/Verdi、线 A 或 C2 的替代，也不能作为公司侧自动 TB/回归/修 bug/波形在 A 与 C 打通前立项的理由。
