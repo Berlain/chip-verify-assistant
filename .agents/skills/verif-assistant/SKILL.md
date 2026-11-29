@@ -26,6 +26,7 @@ description: >-
    - 必填 `query`。
    - 其余参数保持默认（`input_budget=32000`，`include_memory=true`，`include_text=true`）。
    - 不要用 bash、文件系统工具或网络搜索去替代打包器。
+   - 若工具结果含 `pack_files` / `pack_read_instructions`：这是**同一份首包**被写成工作区文件（避免宿主截断超长 JSON），不是新的检索。作答前必须用 read 读完列出的每一个文件；单次窗口不够时用 offset/limit 续读直到文件结束。不要再次调用 pack_context，不要把多个分步包拼进同一窗口。
 4. 检查返回：`packed_retrieved_tokens`、`packed_memory_tokens`、`packed_items`、`dropped_retrieved`、`retrieved_citations` / `memory_citations`。每条都应有引用。
 5. 若首包明显缺必需切片（例如缺某个 RTL 模块正文），记为 Gaps，必要时另起一步取证；不要把多个包拼进同一次模型窗口。
 6. 按下面模板组装消息，送给本地模型。建议 `temperature=0`。输出预留至少 8K，不要让推理 token 挤掉答案正文。

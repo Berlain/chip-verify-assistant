@@ -115,6 +115,12 @@ EOF
 - 权限模式按现场策略选择。接线试验里若默认模式不允许调用 MCP 工具，才需要放宽，不要把过宽的权限写进仓库默认配置。
 - 若要减少 harness 自己的外发，可按现场 DSH 文档关闭遥测或会话日志；不要把密钥写进 patch 文件。
 
+## DSH 工具结果截断与 `VERIF_PACK_DIR`
+
+DeepSeek Harness 0.2.2-rc.5 会把超过 `spill-policy.maxInlineTokens`（默认 12500）的工具结果做成头尾保留，中间写入 `/tmp/dsh-spill-*`。`--json` 日志还会把 `tool_result` 截在约 8192 字符，那只影响日志。`read` 工具对单行约 2000 字符、单次约 50KiB / 2000 行封顶，因此把 `retrieved_text` 塞进一条巨型 JSON 字符串时，模型往往读不到首包中段。
+
+在 DSH 的 MCP `env` 里设置 `VERIF_PACK_DIR` 为工作区内、模型可读的目录（不要指向 `/tmp/dsh-spill`）。此时 `pack_context` 仍按默认 32K 预算打包（不提高 20K 检索 / 6K 记忆），但把正文写成折行、分块的工作区文件，工具结果只返回统计、完整的 `path:start-end` 引用列表，以及这些路径。模型应在作答前用 `read` 读完列出的文件；这些文件就是这一次首包，不是新的检索。未设置该变量时，行为与原来相同（正文仍内联在 JSON 里）。
+
 ## 6. 和离线验收的关系
 
 - 本节的安装、注册和一次 `pack_context` 实呼，是 B4 的接线内容。
