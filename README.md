@@ -100,7 +100,7 @@ cd /path/to/verif-assistant
 
 Claude Code 可直接使用仓库根目录的 `.mcp.json`。若工作目录不是本仓库，请把 `args` 换成 `scripts/verif-mcp` 的绝对路径。Claude Desktop 示例见 `configs/mcp/claude_desktop_config.snippet.json`。
 
-DeepSeek Harness 的注册方式因版本而异：可以把同一份 `mcpServers` JSON（`configs/mcp/deepseek-harness.mcp.json`）导入 MCP 连接器或放到 `.dsh/mcp.json`；也可以按官方 `@deepseek-ai/dsh-mcp-client` 插件行写入 `cordis.patch.yml`（示例 `configs/mcp/deepseek-harness.cordis.patch.yml`）。请以本机 DSH 文档为准。
+DeepSeek Harness 不要直接注册 `scripts/verif-mcp`：当前 DSH 客户端使用换行分隔的 JSON，而该服务仍是 Content-Length。请改用 `scripts/dsh-mcp-ndjson-bridge.py`。安装、注册和一次 `pack_context` 实呼见 [docs/dsh-deploy.md](docs/dsh-deploy.md)；样例是 `configs/mcp/deepseek-harness.mcp.json` 与 `configs/mcp/deepseek-harness.cordis.patch.yml`。Claude Code 和根目录 `.mcp.json` 仍直接调用 `scripts/verif-mcp`。
 
 Harness 侧的模型地址应指向本地 Qwen，例如：
 

@@ -39,7 +39,7 @@
 建议一并带入：
 
 - `data/memory/verif_memory.jsonl`（若要用已有的验证记忆；其中的 OpenTitan 示例条目是样例模板，不是公司项目结论）。
-- `scripts/verif-mcp`、`scripts/check-offline`。
+- `scripts/verif-mcp`、`scripts/dsh-mcp-ndjson-bridge.py`、`scripts/check-offline`。
 
 不要带入或不要当作离线验收脚本使用：
 
@@ -67,7 +67,7 @@ python3 -m pip install --no-index --find-links=/path/to/wheels beautifulsoup4
 确认入口可执行：
 
 ```bash
-test -x scripts/verif-mcp && test -x scripts/check-offline
+test -x scripts/verif-mcp && test -x scripts/dsh-mcp-ndjson-bridge.py && test -x scripts/check-offline
 PYTHONPATH=src python3 -c "import verif_mcp, ingest"
 ```
 
@@ -116,9 +116,9 @@ npx @deepseek-ai/dsh web --no-open
 
 启动后打开 **Settings → Models**，把模型指到本地 qwen3.8-27b 的 OpenAI 兼容接口（字段以现场 DSH 的模型配置说明为准，官方指南见 [Configure models](https://github.com/deepseek-ai/deepseek-harness/blob/master/docs/user/guide/providers.md)）。禁止指向 `api.deepseek.com` 或其他云端网关。然后把本仓库选为工作区。
 
-注册格式因版本而异。优先导入与 Claude Code 相同结构的 JSON：`configs/mcp/deepseek-harness.mcp.json`（把其中的 `/ABSOLUTE/PATH/TO/verif-assistant` 换成实际路径）。部分版本需先按 `dsh --version` 安装对齐版本的 `@deepseek-ai/dsh-mcp-client`，再把 `configs/mcp/deepseek-harness.cordis.patch.yml` 写入 `~/.dsh/cordis.patch.yml` 或项目 `.dsh/cordis.patch.yml`。以现场 DSH 文档为准，但 `command` / `args` / `cwd` / `env` 都应指向 `scripts/verif-mcp`。
+DSH 0.2.2-rc.5 自带的 MCP 客户端在 stdio 上使用换行分隔的 JSON，而 `scripts/verif-mcp` 仍使用 Content-Length。把 DSH 直接指到 `scripts/verif-mcp` 会使初始化超时。DSH 应注册 `scripts/dsh-mcp-ndjson-bridge.py`。Claude Code 和根目录 `.mcp.json` 仍直接调用 `scripts/verif-mcp`。完整的安装、桥接、注册和实呼步骤见 [dsh-deploy.md](dsh-deploy.md)。样例是 `configs/mcp/deepseek-harness.mcp.json` 与 `configs/mcp/deepseek-harness.cordis.patch.yml`，把其中的 `/ABSOLUTE/PATH/TO/verif-assistant` 换成实际路径。
 
-实装冒烟：在已指向本地 Qwen 的 DSH 会话中调用 `pack_context`（工具名通常为 `mcp__verif-assistant__pack_context`），查询例如 `target clock stretching`，确认返回带 path:line 引用的打包结果。本次运行须按第 3.8 节证明没有外网请求。可联网开发机上的接线试验不能代替这条离线冒烟。
+实装冒烟：在已指向本地 Qwen 的 DSH 会话中调用 `mcp__verif-assistant__pack_context`，查询恰好为 `target clock stretching`，其余参数保持默认，确认返回带 path:line 引用的打包结果。本次运行须按第 3.8 节证明没有外网请求。可联网开发机上的接线试验不能代替这条离线冒烟，也不能代替下面的 `python3 -m verif_mcp.smoke`。
 
 不启动 harness 的本地冒烟（需要 I2C 索引就位，不调用模型）：
 

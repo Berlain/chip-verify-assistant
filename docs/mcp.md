@@ -58,15 +58,16 @@ This server does not need an Anthropic API key. Configure Claude Code / the comp
 
 ## DeepSeek Harness
 
-DeepSeek Harness has used more than one MCP registration shape. The server is a standard stdio MCP process, so any of the following should work; confirm against the DSH version you actually run. This project was not used to sign in to or launch DSH.
+DeepSeek Harness 0.2.2-rc.5 bundles `@modelcontextprotocol/client` 2.2.0, which writes newline-delimited JSON on stdio. `scripts/verif-mcp` still speaks Content-Length framing, so pointing DSH at that script directly makes `initialize` time out. Register `scripts/dsh-mcp-ndjson-bridge.py` instead. The bridge translates the two framings and does not change the server. Claude Code and the repo-root `.mcp.json` keep calling `scripts/verif-mcp` directly.
 
-**1. Ecosystem `mcp.json` (preferred when your DSH build can import JSON or read `.mcp.json` / `.dsh/mcp.json`).** Same keys as Claude Code: `mcpServers.<name>.type/command/args/env`. A filled-in example is `configs/mcp/deepseek-harness.mcp.json`. Some builds also accept this file via the MCP connector “import JSON” flow (`type: stdio`, `command`, `args`, optional `env`).
+Full install, registration, and the live `pack_context` call are in [dsh-deploy.md](dsh-deploy.md). Example configs, with `/ABSOLUTE/PATH/TO/verif-assistant` placeholders only:
 
-**2. Official plugin row (`@deepseek-ai/dsh-mcp-client`).** Older / official docs (and [discussion #2815](https://github.com/deepseek-ai/deepseek-harness/discussions/2815)) register one server per plugin insert in `~/.dsh/cordis.patch.yml` or `.dsh/cordis.patch.yml`. Stdio fields are `transport: stdio`, `command`, `args`, `env`, and `cwd`. See `configs/mcp/deepseek-harness.cordis.patch.yml`. Pin the plugin package to your `dsh --version`. Tool names typically look like `mcp__verif-assistant__pack_context`.
+- `configs/mcp/deepseek-harness.mcp.json`
+- `configs/mcp/deepseek-harness.cordis.patch.yml` (pin `@deepseek-ai/dsh-mcp-client` to `dsh --version`)
 
-If a local DSH tree uses a different schema, keep `command` / `args` / `cwd` / `env` pointing at `scripts/verif-mcp` and adapt the wrapper keys only.
+If a later DSH client speaks Content-Length, point those examples back at `scripts/verif-mcp` and skip the bridge. Tool names typically look like `mcp__verif-assistant__pack_context`.
 
-The DeepSeek *model* must also be replaced, in the company offline environment, with local qwen3.8-27b. Do not let the harness call `api.deepseek.com`. Install and live-smoke steps for an offline DSH are in [offline-deploy.md](offline-deploy.md) section 3.3; a networked wiring test does not replace that offline smoke. See below.
+The DeepSeek *model* must also be replaced, in the company offline environment, with local qwen3.8-27b. Do not let the harness call `api.deepseek.com`. A short install reminder is in [offline-deploy.md](offline-deploy.md) section 3.3; a networked wiring test does not replace that offline smoke. See below.
 
 ## Local Qwen endpoint (harness-side)
 
