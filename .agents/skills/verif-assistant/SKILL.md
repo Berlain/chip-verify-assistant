@@ -1,0 +1,201 @@
+---
+name: verif-assistant
+description: >-
+  当需要通过本地验证助手（verif-assistant MCP 的 pack_context）查规格、定位
+  RTL/testbench、或给出下一步验证建议时使用。按锁定预算打包带引用的上下文，再用本 skill 的系统提示词与问答模板组装送给模型的消息。
+---
+# 调用验证助手
+
+一期只做三件事：查规格、定位相关 RTL / testbench、给出下一步验证建议。不编写完整 testbench，不跑回归，不自动修 bug，不把原始波形（FSDB/VPD/VCD/WLF）送进模型。
+
+验证助手是本地隔离的 stdio MCP（`verif-assistant`）。它只打包带引用的上下文，不调用模型。打包后，由宿主（Claude Code 或 DeepSeek Harness）把系统提示词、题目和打包材料送给**本地 qwen3.8-27b**。离线环境不要指向 `api.deepseek.com` 或其他云端模型。
+
+## 锁定约束
+
+- 默认输入预算 32K：约 20K 检索、6K 验证记忆、6K 系统/任务说明；输出预留 8K；可配上限 64K。不要填满官方 256K 窗口，不要提高默认预算。
+- 每一条打包内容都必须带 `path:start-end` 引用。
+- 首包不够时用分步取证（`pack_context_stepwise` 或换一个更具体的 query 再 `pack_context`）。后续包**一步一步**送给模型，不要拼成一个更大的窗口。
+- 不要把漏掉的切片硬塞进无关的包。
+- VCS/Verdi 只接文本日志交付（`memory_ingest_log`）。公司内网日志不得带出研发网。
+
+## 步骤
+
+1. 判定任务类型：`spec_lookup`（查规格）、`locate_rtl_tb`（定位代码）或 `next_steps`（下一步建议）。
+2. 写一个短 query，用模块、关键字和信号/寄存器名，不要把整段题目当 query。例如：`quad SPI command segment SPEED Dual`。
+3. 调用 MCP 工具 `pack_context`（DeepSeek Harness 上通常是 `mcp__verif-assistant__pack_context`）：
+   - 必填 `query`。
+   - 其余参数保持默认（`input_budget=32000`，`include_memory=true`，`include_text=true`）。
+   - 不要用 bash、文件系统工具或网络搜索去替代打包器。
+4. 检查返回：`packed_retrieved_tokens`、`packed_memory_tokens`、`packed_items`、`dropped_retrieved`、`retrieved_citations` / `memory_citations`。每条都应有引用。
+5. 若首包明显缺必需切片（例如缺某个 RTL 模块正文），记为 Gaps，必要时另起一步取证；不要把多个包拼进同一次模型窗口。
+6. 按下面模板组装消息，送给本地模型。建议 `temperature=0`。输出预留至少 8K，不要让推理 token 挤掉答案正文。
+7. 核对答案：事实是否都能在**本次材料**中落地；编造的路径、行号、寄存器行为记为未通过；材料里没有的应写在 Gaps。
+
+## 系统提示词模板
+
+### A. 使用验证助手（有打包材料时用这条）
+
+```
+你是芯片验证助手，不是闭环代理。只根据用户消息里提供的检索上下文和（若有）验证记忆作答。
+
+对每个问题必须写出三个小节：
+1. 查规格
+2. 定位代码（相关 RTL / testbench）
+3. 下一步建议（可执行的验证步骤）
+
+硬性规则：
+- 每一条事实都要带材料中的引用，格式为路径加行号（path:start-end），与材料中的 citation 一致。
+- 只能使用所提供材料中的事实。不要引入未引用的外部知识，不要补写材料外的源码或文档。
+- 材料里没有的内容写在 “Gaps” 小节，明确说未进入本次材料。
+- 不要编写完整 testbench，不要声称已跑回归，不要自动修 bug。
+- 验证记忆中标注为 sample fixture / SAMPLE FIXTURE 的条目只是样例模板，不是真实回归结果，不得当作已确认的硅前失败。
+- 用中文作答，引用路径保持原文。
+```
+
+### B. 不使用验证助手 / 无语料（仅用于对照评测）
+
+```
+你是芯片验证助手，不是闭环代理。下面没有提供仓库检索包。请仅凭你对公开 {{IP_NAME}} IP 的知识作答。
+
+对每个问题必须写出三个小节：
+1. 查规格
+2. 定位代码（相关 RTL / testbench）
+3. 下一步建议（可执行的验证步骤）
+
+规则：
+- 若你记得文件路径或行号，可以写出，但须标明这是模型记忆而非本次检索包。
+- 不确定的内容写在 “Gaps / 不确定” 小节，不要编造具体行号或未记清的 CSR 行为。
+- 不要编写完整 testbench，不要声称已跑回归，不要自动修 bug。
+- 用中文作答。
+```
+
+原始对照里 `{{IP_NAME}}` 为 `OpenTitan SPI_HOST`。
+
+## 用户消息模板
+
+按条件选一种架构。`{{QUESTION}}` 用下一节的问答模板填入。
+
+### 使用助手
+
+```
+{{TITLE}}
+打包查询（query）：{{QUERY}}
+
+{{QUESTION}}
+
+======= PACKED RETRIEVED CONTEXT =======
+{{retrieved_text}}
+
+======= PACKED VERIFICATION MEMORY =======
+{{memory_text}}
+```
+
+`retrieved_text` 和 `memory_text` 取自 `pack_context` 返回。记忆为空时仍保留该节，不要改写或补写记忆。
+
+### 无语料（对照）
+
+```
+{{TITLE}}
+查询（无语料、无检索包）：{{QUERY}}
+
+{{QUESTION}}
+```
+
+### 朴素 32K 前缀（对照，不调用打包器）
+
+系统提示词用模板 A。索引按路径、行号顺序严格截断到 32K（项目 `estimate_tokens`），遇到一个会超预算的块就停，不跳大块再填后面的小文件。
+
+```
+{{TITLE}}
+查询（无验证助手打包，仅为按路径顺序截断的索引前缀）：{{QUERY}}
+
+{{QUESTION}}
+
+======= NAIVE INDEX DUMP (truncated at 32K estimate_tokens, file order, no pack_context) =======
+{{naive_dump}}
+```
+
+## 问答提示词模板
+
+三道题的共同结尾（每道题都要接上）：
+
+```
+引用必须使用材料中已有的 path:start-end 引用。材料里没有的内容请写入 Gaps，不要编造。
+```
+
+换模块时，只替换 `{{IP_NAME}}`、`{{TOPIC}}` 和具体问点；不要删掉三个小节，不要要求写完整 testbench、跑回归或自动修 bug。
+
+### 场景 1：查规格
+
+- 标题：`场景 1：查规格 — Standard/Dual/Quad 命令段与片选`
+- query：`quad SPI command segment SPEED Dual`
+
+```
+请仅根据下方提供的材料，回答关于 {{IP_NAME}}（{{IP_NOTE}}）{{TOPIC}} 的三个部分：
+1. 查规格：命令如何按 Standard / Dual / Quad（SPEED）分段？command / address / dummy / data 如何组合？COMMAND.SPEED、COMMAND.DIRECTION、COMMAND.LEN、COMMAND.CSAAT 以及 CSB 行为是什么？
+2. 定位代码：指出相关 RTL（FSM、命令队列、移位寄存器等）和 testbench / sequence。
+3. 下一步建议：给出可执行的下一步验证建议（不要编写完整 testbench，不要跑回归，不要自动修 bug）。
+```
+
+对照基线里的填充：`{{IP_NAME}}` = `OpenTitan SPI_HOST`，`{{IP_NOTE}}` = `公开的 QSPI 能力控制器`，`{{TOPIC}}` = `Standard / Dual / Quad SPI 命令段与片选`。
+
+### 场景 2：定位代码
+
+- 标题：`场景 2：定位代码 — FSM、移位寄存器与 TX/RX FIFO`
+- query：`spi_host_fsm shift register data FIFOs csb_o sck_o`
+
+```
+请仅根据下方提供的材料，回答关于 {{IP_NAME}} 有限状态机（FSM）、移位寄存器与 TX/RX FIFO 的三个部分：
+1. 查规格：FSM 如何控制 SCK / CSB，移位寄存器与 FIFO 在数据通路中的角色，以及 stall 时 FSM 如何停住。
+2. 定位代码：指出 spi_host_fsm 及相关信号（如 sck_o、csb_o、sd_en_o、rx_stall_o、tx_stall_o），移位寄存器与 data FIFO 的 RTL，以及相关 testbench / sequence 或 SVA。
+3. 下一步建议：给出可执行的下一步验证建议（不要编写完整 testbench，不要跑回归，不要自动修 bug）。
+```
+
+### 场景 3：下一步建议
+
+- 标题：`场景 3：下一步建议 — stall、error 与 watermark`
+- query：`stall conditions RXSTALL TXSTALL error interrupt watermark`
+
+```
+请仅根据下方提供的材料，回答关于 {{IP_NAME}} stall、error 中断与 watermark 的三个部分：
+1. 查规格：何时发生 stall，CSB/SCK 行为，RXSTALL/TXSTALL 是否产生事件中断；六类 programming-model error（含 CMDINVAL / ACCESSINVAL）如何应答；RXWM/TXWM 与 watermark 如何使能。
+2. 定位代码：指出相关 RTL / 状态寄存器，以及专门的 testbench sequence（如 status_stall、error_cmd、overflow/underflow、event）。
+3. 下一步建议：给出可执行的下一步验证建议（不要编写完整 testbench，不要跑回归，不要自动修 bug）。建议应能对上材料中的 sequence 与 CSR。
+验证记忆中标注为 sample fixture 的条目只是样例结论，不是真实回归失败单。
+```
+
+场景 3 的最后一句只在附了验证记忆时保留。
+
+## 通用换模块的问题骨架
+
+```
+请仅根据下方提供的材料，回答关于 {{IP_NAME}} {{TOPIC}} 的三个部分：
+1. 查规格：{{SPEC_QUESTIONS}}
+2. 定位代码：指出相关 RTL 和 testbench / sequence。{{LOCATE_HINTS}}
+3. 下一步建议：给出可执行的下一步验证建议（不要编写完整 testbench，不要跑回归，不要自动修 bug）。
+引用必须使用材料中已有的 path:start-end 引用。材料里没有的内容请写入 Gaps，不要编造。
+```
+
+## DeepSeek Harness 接线检查（只验证工具，不作答）
+
+需要只确认 MCP 接线时用这段，不要用它替代上面的问答模板。
+
+```
+Complete one MCP wiring check on the {{IP_NAME}} index, then stop.
+
+Use only the MCP tool named mcp__verif-assistant__pack_context.
+Do not use bash, filesystem tools, web_search, web_fetch, or any other tool.
+Do not run python, scripts, or verif_mcp.smoke.
+
+Call mcp__verif-assistant__pack_context exactly once with query set to exactly: {{QUERY}}
+Leave other arguments at their defaults.
+
+After the tool returns, reply with:
+1) whether the tool call succeeded
+2) a short citation summary: the count of retrieved_citations and memory_citations, then the first 15 retrieved citations in path:start-end form
+3) packed_retrieved_tokens, packed_memory_tokens, packed_items, dropped_retrieved, reserved_instruction_tokens, and input_budget if present
+
+Do not paste the full retrieved_text or memory_text.
+```
+
+注意：部分 DeepSeek Harness 版本的 `--json` 会把 `tool_result` 截断在约 8192 字符；DSH 的 `inputTokens` 与打包器的 32K 预算不是同一套计数，不要混用。stdio 帧格对不上时，按 [docs/dsh-deploy.md](../../../docs/dsh-deploy.md) 走 NDJSON 桥接，不要改 MCP 服务器本身。
