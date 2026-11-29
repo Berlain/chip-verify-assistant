@@ -37,7 +37,7 @@ No Python MCP SDK is required (stdlib only). There is nothing to `pip install` f
 - `pack_context_stepwise` — first pack as above, then follow-up packs derived from cited first-pack evidence (same per-pack budgets; does not raise defaults or stuff the first pack)
 - `memory_search` / `memory_write` / `memory_list` — verification memory (waveforms such as FSDB/VPD/VCD are rejected)
 - `memory_ingest_log` — parse a VCS compile/sim log or Verdi-exported failure text into cited `tool_result` items
-- `memory_search_similar` — recall similar past failures by class/fingerprint (C2 preparation on sample logs; not a substitute for real-log C2 calibration)
+- `memory_search_similar` — recall similar past failures by class/fingerprint (C2 preparation on sample logs; real-log C2 is an on-site calibration in the research network, see [offline-deploy.md](offline-deploy.md) section 4.3, and log bodies must not leave the intranet)
 - `get_budget` — show the 32K / 64K bucket split and the 8K output reserve
 
 Locked budget: default 32K input (~20K retrieved, 6K memory, 6K instructions), cap 64K, 8K reserved for model output, citations on every packed item. Do not fill a 256K window.
@@ -66,7 +66,7 @@ DeepSeek Harness has used more than one MCP registration shape. The server is a 
 
 If a local DSH tree uses a different schema, keep `command` / `args` / `cwd` / `env` pointing at `scripts/verif-mcp` and adapt the wrapper keys only.
 
-The DeepSeek *model* must also be replaced, in the company offline environment, with local qwen3.8-27b. Do not let the harness call `api.deepseek.com`. See below.
+The DeepSeek *model* must also be replaced, in the company offline environment, with local qwen3.8-27b. Do not let the harness call `api.deepseek.com`. Install and live-smoke steps for an offline DSH are in [offline-deploy.md](offline-deploy.md) section 3.3; a networked wiring test does not replace that offline smoke. See below.
 
 ## Local Qwen endpoint (harness-side)
 
@@ -88,4 +88,4 @@ cd /path/to/verif-assistant
 PYTHONPATH=src python3 -m verif_mcp.smoke
 ```
 
-This spawns the stdio server, calls `initialize`, `tools/list`, `search_chunks`, `pack_context` (`target clock stretching`), `memory_write` (a tiny conclusion), and a rejected `.fsdb` write. It uses a temporary copy of the memory store and does not call a model.
+This spawns the stdio server and calls `initialize`, `tools/list`, `search_chunks`, `pack_context` (`target clock stretching`), `memory_write` (a tiny conclusion), a rejected `.fsdb` `memory_write`, a rejected `.fsdb` `memory_ingest_log`, one sample-log `memory_ingest_log`, and a second `pack_context` (`i2c_target_stretch_timeout`) that must recall that log. `tools/list` must include `pack_context_stepwise` and `memory_ingest_log`; the smoke test does not call `pack_context_stepwise`, `memory_search_similar`, or `get_budget`. It uses a temporary copy of the memory store and does not call a model.

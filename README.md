@@ -122,7 +122,7 @@ PYTHONPATH=src python3 -m verif_mcp.smoke
 
 公司离线环境的部署步骤、网络隔离要求和分层验收标准见 [docs/offline-deploy.md](docs/offline-deploy.md)。一期核心仍须在本地 qwen3.8-27b 上重跑 OpenTitan I2C 三题；联网评测不能代替离线验收。
 
-后续开发计划（当前状态，以及线 A、C2、真实网页校准和 B4）见 [docs/dev-plan.md](docs/dev-plan.md)。B1/B2 的打包前后对比、三题重跑命令和 NACK 记忆写入见 [docs/pack-recall.md](docs/pack-recall.md)。HTML 规格导入说明见 [docs/html-ingest.md](docs/html-ingest.md)。
+后续开发计划（当前状态，以及线 A、C2 现场校准和 B4）见 [docs/dev-plan.md](docs/dev-plan.md)。C2 在研发网现场做，真实日志正文不带出内网。B1/B2 的打包前后对比、三题重跑命令和 NACK 记忆写入见 [docs/pack-recall.md](docs/pack-recall.md)。HTML 规格导入说明见 [docs/html-ingest.md](docs/html-ingest.md)。
 
 ## 开源仿真原型
 

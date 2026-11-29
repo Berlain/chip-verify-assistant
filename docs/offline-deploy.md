@@ -17,6 +17,8 @@
 
 第 5 条在公司项目对接（第 4.2 节）落实。一期收口（第 4.1 节）仍须先在离线本地模型上重跑与联网评测相同的 OpenTitan I2C 三题；只有离线环境拿不到这套索引时，才允许换题。4.1 和 4.2 的每次运行都必须能证明没有外网请求，方法见第 3.8 节。
 
+本阶段还有一项并行完成标准是 C2（第 4.3 节）：在研发网现场，用真实 VCS 编译/仿真日志和 Verdi 导出的失败文本，校准失败分类和同类召回。真实日志正文无法从公司内网带出，因此不要把日志拷到外网或助手侧电脑；现场只回报通过或不通过，以及需要改的钩子类型。仓库样例上的分类和同类召回只是预备，不能算 C2 完成。
+
 ## 1. 目标与边界
 
 在完全离线的芯片研发环境中，把本助手作为本地工具层，挂进已有的 Claude Code 或 Deepseek Harness。运行时只指向本地部署的 qwen3.8-27b，不访问外网，不调用云端模型。
@@ -90,7 +92,10 @@ export QWEN_MODEL=qwen3.8-27b
 
 - `search_chunks`：按已建索引检索（条款 / 模块 / 信号等关键词）
 - `pack_context`：按锁定预算打包检索上下文，并附上相关验证记忆
+- `pack_context_stepwise`：首个打包与 `pack_context` 相同，再从首包已有引用生成跟进包；每包仍遵守同一预算，不抬默认窗口，也不把多个跟进包拼在一起
 - `memory_search` / `memory_write` / `memory_list`：验证记忆读写
+- `memory_ingest_log`：解析 VCS 编译/仿真日志或 Verdi 导出失败文本，写入带引用的记忆
+- `memory_search_similar`：按失败类别和指纹召回同类既往失败（样例上的预备不是 C2）
 - `get_budget`：查看 32K / 64K 分桶和 8K 输出预留
 
 服务只通过 stdin/stdout 通信，不访问网络，也不调用模型。由 harness 把 `pack_context` 的结果发给本地 qwen3.8-27b。
@@ -101,9 +106,19 @@ export QWEN_MODEL=qwen3.8-27b
 claude mcp add --transport stdio --scope project verif-assistant -- /opt/verif-assistant/scripts/verif-mcp
 ```
 
-**Deepseek Harness：** 注册格式因版本而异，此前尚未对着真实 DSH 做实装冒烟。优先导入与 Claude Code 相同结构的 JSON：`configs/mcp/deepseek-harness.mcp.json`（把其中的 `/ABSOLUTE/PATH/TO/verif-assistant` 换成实际路径）。部分版本按 `configs/mcp/deepseek-harness.cordis.patch.yml` 写入 `~/.dsh/cordis.patch.yml` 或 `.dsh/cordis.patch.yml`。以现场 DSH 文档为准，但 `command` / `args` / `cwd` / `env` 都应指向 `scripts/verif-mcp`。
+**Deepseek Harness：** 若现场还没有 DSH，先按官方方式安装。需要 Node.js（官方要求 ≥ 22.19）。在能访问 npm 的机器上执行：
 
-DSH 侧的模型地址同样必须指向本地 Qwen，不能指向 `api.deepseek.com`。
+```bash
+npx @deepseek-ai/dsh web --no-open
+```
+
+默认 Web UI 在 `http://127.0.0.1:3080`。官方说明见 [DeepSeek Harness](https://github.com/deepseek-ai/deepseek-harness)。离线网不要在现场机器直接访问公网 npm，应事先把 Node 和 `@deepseek-ai/dsh` 制品拷入。
+
+启动后打开 **Settings → Models**，把模型指到本地 qwen3.8-27b 的 OpenAI 兼容接口（字段以现场 DSH 的模型配置说明为准，官方指南见 [Configure models](https://github.com/deepseek-ai/deepseek-harness/blob/master/docs/user/guide/providers.md)）。禁止指向 `api.deepseek.com` 或其他云端网关。然后把本仓库选为工作区。
+
+注册格式因版本而异。优先导入与 Claude Code 相同结构的 JSON：`configs/mcp/deepseek-harness.mcp.json`（把其中的 `/ABSOLUTE/PATH/TO/verif-assistant` 换成实际路径）。部分版本需先按 `dsh --version` 安装对齐版本的 `@deepseek-ai/dsh-mcp-client`，再把 `configs/mcp/deepseek-harness.cordis.patch.yml` 写入 `~/.dsh/cordis.patch.yml` 或项目 `.dsh/cordis.patch.yml`。以现场 DSH 文档为准，但 `command` / `args` / `cwd` / `env` 都应指向 `scripts/verif-mcp`。
+
+实装冒烟：在已指向本地 Qwen 的 DSH 会话中调用 `pack_context`（工具名通常为 `mcp__verif-assistant__pack_context`），查询例如 `target clock stretching`，确认返回带 path:line 引用的打包结果。本次运行须按第 3.8 节证明没有外网请求。可联网开发机上的接线试验不能代替这条离线冒烟。
 
 不启动 harness 的本地冒烟（需要 I2C 索引就位，不调用模型）：
 
@@ -112,7 +127,7 @@ cd /opt/verif-assistant
 PYTHONPATH=src python3 -m verif_mcp.smoke
 ```
 
-它会调用 `initialize`、`tools/list`、`search_chunks`、`pack_context`（查询 `target clock stretching`）、一次记忆写入，以及一次应被拒绝的 `.fsdb` 写入。
+它会调用 `initialize`、`tools/list`（列表里必须有 `pack_context_stepwise` 和 `memory_ingest_log`，但冒烟不会去调用 `pack_context_stepwise`、`memory_search_similar` 或 `get_budget`）、`search_chunks`、`pack_context`（查询 `target clock stretching`）、一次 `memory_write` 结论、被拒绝的 `.fsdb` `memory_write`、被拒绝的 `.fsdb` `memory_ingest_log`、一次样例仿真日志的 `memory_ingest_log`，以及再次 `pack_context`（查询 `i2c_target_stretch_timeout`）以确认该日志被召回。这只是不启动 harness 的基线，不能代替 Claude Code 或 Deepseek 的一次实装调用。
 
 ### 3.4 导入网页规格书和 Verilog，建立本地索引
 
@@ -193,9 +208,18 @@ PYTHONPATH=src python3 -m ingest.cli --memory-search --query "<问题关键词>"
 PYTHONPATH=src python3 -m ingest.cli --memory-list
 ```
 
+同类失败召回（现场校准见第 4.3 节）请写入单独的记忆文件，不要覆盖仓库自带的样例 `data/memory/verif_memory.jsonl`：
+
+```bash
+PYTHONPATH=src python3 -m ingest.cli --memory-ingest-log   --from-file /path/to/vcs_or_verdi.txt   --memory /opt/verif-data/c2-memory.jsonl
+PYTHONPATH=src python3 -m ingest.cli --memory-similar   --from-file /path/to/vcs_or_verdi.txt   --memory /opt/verif-data/c2-memory.jsonl
+```
+
 ### 3.6 打包预算
 
 默认每次总输入 32K token：检索材料约 20K，验证记忆约 6K，系统与任务指令约 6K；另预留 8K 给输出。`--budget 64000` 按同一比例放大，也可用 `--retrieved-budget` 等单独覆盖。超出预算时继续裁检索，不硬塞，不会去填满官方 256K 窗口。每条材料必须带路径和行号引用。
+
+一次 20K 检索包不够时，用分步取证，而不是抬默认预算或把材料硬塞进首包。CLI 为 `--pack ... --query ... --stepwise`（可选 `--max-followups`，默认 8，表示首包之后最多再跑 8 次跟进打包）；MCP 工具为 `pack_context_stepwise`。跟进查询只从首包已有引用派生，每个跟进包仍是独立的 20K/32K 包，按步交给模型，不要拼成更大的上下文窗口。详见 [pack-recall.md](pack-recall.md)。
 
 ### 3.7 三题怎么跑
 
@@ -310,24 +334,65 @@ MCP 进程不应出现指向公网的 ESTABLISHED 连接；模型进程只应连
 6. **三项任务**：在该内部模块上跑通「查规格、定位相关代码、给出下一步建议」，由本地 qwen3.8-27b 依据打包上下文作答；答案必须能在打包上下文的引用里对上，不能编造未引用的事实。
 7. **Harness 接入**：Claude Code 能通过 `.mcp.json`（或等价绝对路径配置）调用本地 MCP；Deepseek 按实装完成一次同等冒烟。
 
-### 4.3 本期不纳入验收
+### 4.3 C2 现场校准（与 4.2 并行，日志不离开研发网）
+
+真实 VCS 编译/仿真日志和 Verdi 导出的失败文本无法从公司内网带出，因此 C2 必须在研发网已部署的助手上完成，不要把日志正文拷到外网、公开仓库或助手侧电脑。
+
+仓库里的样例日志和标明 synthetic 的公开格式钩子，只用作出发点和回归，**不能算 C2 完成**。说明见 [log-ingest.md](log-ingest.md)。
+
+在研发网准备至少各一份真实的：
+
+- VCS 编译日志
+- VCS 仿真日志
+- Verdi 导出的失败文本（不要波形文件）
+
+可在内网脱敏，但正文仍留在研发网。写入时用单独的记忆文件，不要覆盖仓库自带的样例 `data/memory/verif_memory.jsonl`，也不要把该公司记忆文件带出内网。
+
+```bash
+cd /opt/verif-assistant
+MEM=/opt/verif-data/c2-memory.jsonl   # 路径留在研发网
+# 按实际日志路径替换
+PYTHONPATH=src python3 -m ingest.cli --memory-ingest-log \
+  --from-file /path/to/vcs_compile.log --memory "$MEM"
+PYTHONPATH=src python3 -m ingest.cli --memory-ingest-log \
+  --from-file /path/to/vcs_sim.log --memory "$MEM"
+PYTHONPATH=src python3 -m ingest.cli --memory-ingest-log \
+  --from-file /path/to/verdi_failure.txt --memory "$MEM"
+
+PYTHONPATH=src python3 -m ingest.cli --memory-similar \
+  --from-file /path/to/vcs_sim.log --memory "$MEM"
+```
+
+也可以通过 MCP 工具 `memory_ingest_log` 和 `memory_search_similar` 做同一件事。
+
+通过标准：
+
+1. 解析成功，记忆条目带有合理的失败类别和指纹，以及 path:line 引用。重点核对现场是否出现 `Error-[CODE]`、`"file.sv", line N`、UVM `file.sv(123)`，以及现场 Verdi 导出模板的字段是否被正确收下。无法识别的格式应报错，不要悄悄当任意文本入库。
+2. 同类召回：同一失败的仿真日志与 Verdi 导出应能互相召回，且带 path:line；编译失败不应成为仿真超时类的首选同类命中。
+3. `pack_context` / 分步打包的记忆桶可以并入达到阈值的同类命中，但默认 20K 检索 / 32K 输入 / 64K 上限不变，也不把无关条目硬塞进包。
+4. 若钩子与现场格式不符，在研发网内扩展 `src/ingest/logs.py` 的格式类，不改变写入路径、锁定预算，以及「只交接文本日志、拒绝原始波形」的方式。
+
+验收记录只写：通过或不通过，以及需要改的钩子类型（例如 `Error-[CODE]` 未命中、Verdi 模板字段名不同）。不要把日志正文、内部模块名、寄存器名、信号名或测试名细节发到外网或开发群。群里只同步通过或失败。
+
+### 4.4 本期不纳入验收
 
 - 自动编写完整 testbench、跑回归、自动修 bug。
 - 将 Verdi 原始波形送入模型。
 - 以扩展 OpenTitan 更多 IP 作为公司对接的通过条件（可作为内部加码，不挡交付）。
 - 辅助改 testbench（放到再下一阶段）。
 
-### 4.4 已记录、不挡一期的优化项
+### 4.5 已记录、不挡一期的优化项
 
-- 部分 testplan 和专节未能进入 20K 检索包。
-- 个别题目的验证记忆中缺少对应专项记录（例如 I2C 验收第 3 题的 NACK 项）。
-- 记忆检索没有词干还原（例如 stretch / stretching）。
+- 部分 testplan 和专节仍进不了对应查询的首个 20K 检索包；跟进包可以另取，见 [pack-recall.md](pack-recall.md)。
+- 个别题目的默认验证记忆中缺少对应专项记录（例如 I2C 验收第 3 题的 Controller NACK 结论；仓库里的 NACK 字样来自 stretch-timeout 样例日志）。
+- 记忆检索的简单词干（stretch / stretching）已在 B2 完成，不再是未做项。
 
 ## 5. 建议验收顺序
 
 1. 按第 2 节把制品拷入离线机，完成第 3.1–3.3 节和第 3.8 节配置检查，跑通 `python3 -m verif_mcp.smoke`。
 2. 完成 4.1：在本地 qwen3.8-27b 上重跑同一套 OpenTitan I2C 三题，并证明本次运行没有外网请求。
 3. 再完成 Deepseek 实装冒烟，以及网页规格书导入冒烟。
-4. 最后按 4.2 做公司项目对接：对象必须是一份裸拼超过 64K 的内部模块，同样证明本次运行没有外网请求。
+4. 按 4.2 做公司项目对接：对象必须是一份裸拼超过 64K 的内部模块，同样证明本次运行没有外网请求。
+5. 按 4.3 做 C2 现场校准（可与 4.2 并行）：真实日志留在研发网，只回报通过或不通过，以及需要改的钩子类型。
 
 接口和 key 只在与技术侧的私聊中配置，不要发在群里。公司代码不要传到外网，验收在研发网内做。
