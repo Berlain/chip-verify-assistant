@@ -82,6 +82,8 @@ PYTHONPATH=src python3 -m verif_mcp.smoke
 
 冒烟实际调用了哪些工具，以当前 `src/verif_mcp/smoke.py` 和 [offline-deploy.md](offline-deploy.md) 第 3.3 节为准。它会检查 `tools/list` 里有 `pack_context_stepwise` 和 `memory_ingest_log`，但不会去调用 `pack_context_stepwise`、`memory_search_similar` 或 `get_budget`。
 
+如何调用 `pack_context`、以及如何用系统提示词和问答模板组装送给模型的消息，见项目 skill [.agents/skills/verif-assistant/SKILL.md](../.agents/skills/verif-assistant/SKILL.md)（Claude Code 通过 `.claude/skills` 看到同一份文件）。跟进包仍须一步一步送，不要拼成更大的窗口。下面的实呼只检查工具是否接通，不作答。
+
 然后在 **已指向本地 Qwen** 的 DSH 会话中，调用一次 `mcp__verif-assistant__pack_context`，查询恰好为：
 
 ```text

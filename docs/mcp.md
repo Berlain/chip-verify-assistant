@@ -60,7 +60,7 @@ This server does not need an Anthropic API key. Configure Claude Code / the comp
 
 DeepSeek Harness 0.2.2-rc.5 bundles `@modelcontextprotocol/client` 2.2.0, which writes newline-delimited JSON on stdio. `scripts/verif-mcp` still speaks Content-Length framing, so pointing DSH at that script directly makes `initialize` time out. Register `scripts/dsh-mcp-ndjson-bridge.py` instead. The bridge translates the two framings and does not change the server. Claude Code and the repo-root `.mcp.json` keep calling `scripts/verif-mcp` directly.
 
-Full install, registration, and the live `pack_context` call are in [dsh-deploy.md](dsh-deploy.md). Example configs, with `/ABSOLUTE/PATH/TO/verif-assistant` placeholders only:
+Full install, registration, and the live `pack_context` call are in [dsh-deploy.md](dsh-deploy.md). How to call `pack_context` and assemble the model messages is in [.agents/skills/verif-assistant/SKILL.md](../.agents/skills/verif-assistant/SKILL.md) (Claude Code reads it through `.claude/skills`). Example configs, with `/ABSOLUTE/PATH/TO/verif-assistant` placeholders only:
 
 - `configs/mcp/deepseek-harness.mcp.json`
 - `configs/mcp/deepseek-harness.cordis.patch.yml` (pin `@deepseek-ai/dsh-mcp-client` to `dsh --version`)

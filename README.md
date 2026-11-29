@@ -109,7 +109,7 @@ export QWEN_BASE_URL=http://127.0.0.1:8000/v1
 export QWEN_MODEL=qwen3.8-27b
 ```
 
-更完整的说明、工具列表和注意事项见 [docs/mcp.md](docs/mcp.md)。
+更完整的说明、工具列表和注意事项见 [docs/mcp.md](docs/mcp.md)。调用 `pack_context` 并组装送给模型的消息，见 [.agents/skills/verif-assistant/SKILL.md](.agents/skills/verif-assistant/SKILL.md)。
 
 本地冒烟测试（不启动 Claude Code / DeepSeek，也不调用模型）：
 
