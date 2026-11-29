@@ -18,6 +18,7 @@ from ingest.pack import (
 from ingest.stepwise import DEFAULT_MAX_FOLLOWUPS, pack_context_stepwise
 from ingest.store import ChunkStore
 
+from .pack_export import export_pack
 from .paths import index_path, memory_path, project_root
 
 
@@ -184,8 +185,18 @@ class VerifTools:
             "memory_attached": mem_store is not None,
         }
         if include_text:
-            out["retrieved_text"] = result.text
-            out["memory_text"] = result.memory_text
+            exported = export_pack(
+                query=result.query,
+                retrieved_text=result.text or "",
+                memory_text=result.memory_text or "",
+                retrieved_citations=out["retrieved_citations"],
+                memory_citations=out["memory_citations"],
+            )
+            if exported is None:
+                out["retrieved_text"] = result.text
+                out["memory_text"] = result.memory_text
+            else:
+                out.update(exported)
         return out
 
     def pack_context_stepwise(
@@ -226,8 +237,18 @@ class VerifTools:
             row["memory_citations"] = [_cite_memory(item) for item in step.packed.memory_items]
             row["new_memory_citations"] = [_cite_memory(item) for item in step.new_memory_items]
             if include_text:
-                row["retrieved_text"] = step.packed.text
-                row["memory_text"] = step.packed.memory_text
+                exported = export_pack(
+                    query=step.packed.query if getattr(step, "packed", None) else query,
+                    retrieved_text=step.packed.text or "",
+                    memory_text=step.packed.memory_text or "",
+                    retrieved_citations=row["retrieved_citations"],
+                    memory_citations=row["memory_citations"],
+                )
+                if exported is None:
+                    row["retrieved_text"] = step.packed.text
+                    row["memory_text"] = step.packed.memory_text
+                else:
+                    row.update(exported)
             trail.append(row)
         out["trail"] = trail
         return out

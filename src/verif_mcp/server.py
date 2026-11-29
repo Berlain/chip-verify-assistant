@@ -62,7 +62,11 @@ def _tool_schemas() -> list[dict[str, Any]]:
                 "(default 32K input: ~20K retrieved, 6K memory if the store exists, 6K "
                 "instructions reserved for the harness). Returns packed text, citations, "
                 "and token stats. Does not call a model; the harness should send the "
-                "packed context to local qwen3.8-27b."
+                "packed context to local qwen3.8-27b. When VERIF_PACK_DIR is set, the "
+                "pack text is written to wrapped workspace files and the tool result "
+                "returns stats, complete path:start-end citations, and those paths "
+                "instead of inlining retrieved_text (host tool-result limits such as "
+                "DSH spill will not drop the pack middle). Pack budgets are unchanged."
             ),
             "inputSchema": {
                 "type": "object",
