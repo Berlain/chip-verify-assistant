@@ -26,6 +26,8 @@
 4. B4：有可注册的 Deepseek Harness 现场后再做实装冒烟
 5. 线 A 和线 C 打通后，再单独立项后续能力（现在不开工）
 
+不等线 A 的结果，主线已补上分步取证：一次 20K 包不够时，从首包已有引用抽出跟进查询再取，专门消化 [pack-recall.md](pack-recall.md) 里因词面匹配弱而进不了首包的缺口。默认预算未抬，首包内容未硬塞。用法见该文档。
+
 ## 线 A（你来做，与开发并行）
 
 按 [offline-deploy.md](offline-deploy.md) 完成离线部署，并用裸拼超过 64K 的公司内部模块做 4.2 验收。部署时对照本地 qwen3.8-27b 与云端评测在这三项上是否一致：量化精度、最大上下文、采样参数。同一套 I2C 三题可在部署时作为 4.1 短检查跑完。群里只同步通过或失败；内网地址、密钥和完整检查报告留在研发网。
@@ -62,14 +64,14 @@ C2 与 B4 仍互相不阻塞：哪一项的输入先到，就先做哪一项。B
 
 扩展 OpenTitan 其余 IP 仍只作为内部加项，不是公司对接的通过条件。公司对接以研发网内的真实模块（4.2）为准。
 
-## 挂账项（不作为当前开发任务）
+## 挂账项（首包事实仍然保留）
 
-[pack-recall.md](pack-recall.md) 中仍可能进不了对应查询 20K 包的段落：
+[pack-recall.md](pack-recall.md) 中下列段落**仍然进不了对应查询的首个 20K 包**（词面匹配弱，这是诚实记录，不是假装已修好）：
 
-- 任务 2（`cio_scl_i controller FSM`）：stretch-timeout vseq、Programmer’s Guide 时序算法、独立 `TIMEOUT_CTRL` 块（本查询没有 stretch/timeout 词，词面匹配弱）
+- 任务 2（`cio_scl_i controller FSM`）：stretch-timeout vseq、Programmer’s Guide 时序算法、独立 `TIMEOUT_CTRL` 块
 - 任务 3（`controller NACK handling`）：Programmer’s Guide「Writing/Reading n bytes」步骤（正文几乎不出现 NACK）
 
-保持默认 32K / 20K 预算。不要靠抬预算或硬塞进不相关的包来补。
+2026-11-29 已用分步取证让这些缺口在跟进步骤中可达：从首包引用抽出 `TIMEOUT_CTRL` / `stretch timeout` / `TIMING0` / `CONTROLLER_HALT` 等跟进查询，再按同样的每包预算打包。不要靠抬默认 32K / 20K 预算或硬塞进不相关的首包来补。
 
 ## 建议日程（从现在起）
 

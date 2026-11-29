@@ -80,6 +80,32 @@ def _tool_schemas() -> list[dict[str, Any]]:
             },
         },
         {
+            "name": "pack_context_stepwise",
+            "description": (
+                "Run pack_context for the original query under the locked per-pack "
+                "budget, then derive follow-up queries from cited first-pack evidence "
+                "(register cross-references, novel headings, distinctive phrases) and "
+                "pack each follow-up under the same budgets. The first pack is not "
+                "stuffed and defaults are not raised. Returns a trail of step queries "
+                "and citations. Does not call a model."
+            ),
+            "inputSchema": {
+                "type": "object",
+                "properties": {
+                    "query": {"type": "string"},
+                    "input_budget": {"type": "integer", "default": 32000},
+                    "k": {"type": "integer", "default": 128, "minimum": 1},
+                    "include_memory": {"type": "boolean", "default": True},
+                    "retrieved_budget": {"type": "integer"},
+                    "memory_budget": {"type": "integer"},
+                    "instruction_budget": {"type": "integer"},
+                    "include_text": {"type": "boolean", "default": True},
+                    "max_followups": {"type": "integer", "default": 8, "minimum": 0},
+                },
+                "required": ["query"],
+            },
+        },
+        {
             "name": "memory_search",
             "description": "Lexical search over local verification memory (conclusions, failing cases, tool results).",
             "inputSchema": {
@@ -236,6 +262,17 @@ def bind_tools(svc: VerifTools) -> dict[str, ToolHandler]:
             memory_budget=args.get("memory_budget"),
             instruction_budget=args.get("instruction_budget"),
             include_text=bool(args.get("include_text", True)),
+        ),
+        "pack_context_stepwise": lambda args: svc.pack_context_stepwise(
+            query=args.get("query", ""),
+            input_budget=int(args["input_budget"]) if "input_budget" in args else DEFAULT_INPUT_BUDGET,
+            k=int(args["k"]) if "k" in args else 128,
+            include_memory=bool(args.get("include_memory", True)),
+            retrieved_budget=args.get("retrieved_budget"),
+            memory_budget=args.get("memory_budget"),
+            instruction_budget=args.get("instruction_budget"),
+            include_text=bool(args.get("include_text", True)),
+            max_followups=int(args["max_followups"]) if "max_followups" in args else 8,
         ),
         "memory_search": lambda args: svc.memory_search(
             query=args.get("query", ""),

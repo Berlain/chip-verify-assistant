@@ -15,6 +15,7 @@ from ingest.pack import (
     pack_context,
     resolve_budgets,
 )
+from ingest.stepwise import DEFAULT_MAX_FOLLOWUPS, pack_context_stepwise
 from ingest.store import ChunkStore
 
 from .paths import index_path, memory_path, project_root
@@ -185,6 +186,50 @@ class VerifTools:
         if include_text:
             out["retrieved_text"] = result.text
             out["memory_text"] = result.memory_text
+        return out
+
+    def pack_context_stepwise(
+        self,
+        query: str,
+        input_budget: int = DEFAULT_INPUT_BUDGET,
+        k: int = DEFAULT_CANDIDATE_K,
+        include_memory: bool = True,
+        retrieved_budget: int | None = None,
+        memory_budget: int | None = None,
+        instruction_budget: int | None = None,
+        include_text: bool = True,
+        max_followups: int = DEFAULT_MAX_FOLLOWUPS,
+    ) -> dict[str, Any]:
+        if not (query or "").strip():
+            raise ValueError("query is required")
+        mem_store = None
+        if include_memory and self.memory.is_file():
+            mem_store = self._memory_store()
+        result = pack_context_stepwise(
+            self._chunk_store(),
+            query=query,
+            input_budget=int(input_budget) if input_budget is not None else DEFAULT_INPUT_BUDGET,
+            retrieved_budget=retrieved_budget,
+            memory_budget=memory_budget,
+            instruction_budget=instruction_budget,
+            candidate_k=int(k) if k is not None else DEFAULT_CANDIDATE_K,
+            memory_store=mem_store,
+            max_followups=int(max_followups) if max_followups is not None else DEFAULT_MAX_FOLLOWUPS,
+        )
+        out = result.summary()
+        out["memory_attached"] = mem_store is not None
+        trail = []
+        for step in result.steps:
+            row = step.summary()
+            row["retrieved_citations"] = [_cite_chunk(item) for item in step.packed.items]
+            row["new_retrieved_citations"] = [_cite_chunk(item) for item in step.new_items]
+            row["memory_citations"] = [_cite_memory(item) for item in step.packed.memory_items]
+            row["new_memory_citations"] = [_cite_memory(item) for item in step.new_memory_items]
+            if include_text:
+                row["retrieved_text"] = step.packed.text
+                row["memory_text"] = step.packed.memory_text
+            trail.append(row)
+        out["trail"] = trail
         return out
 
     def memory_search(self, query: str, k: int = 8) -> dict[str, Any]:

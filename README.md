@@ -37,7 +37,7 @@ PYTHONPATH=src python3 -m ingest.cli \
   --budget 32000
 ```
 
-若 `data/memory/verif_memory.jsonl` 存在，打包时会自动把相关记忆填进 6K 记忆桶；也可用 `--memory PATH` 指定，或 `--no-memory` 跳过。`--k` 在打包模式下表示检索候选条数（默认 128）。`--pack-out packed.json` 可写出带全文的打包结果。
+若 `data/memory/verif_memory.jsonl` 存在，打包时会自动把相关记忆填进 6K 记忆桶；也可用 `--memory PATH` 指定，或 `--no-memory` 跳过。`--k` 在打包模式下表示检索候选条数（默认 128）。`--pack-out packed.json` 可写出带全文的打包结果。一次 20K 包因词面匹配弱而漏掉相关切片时，可加 `--stepwise`：首包保持不变，从已有引用推导跟进查询，再按同样的每包预算取证。说明见 [docs/pack-recall.md](docs/pack-recall.md)。
 
 ## 验证记忆
 

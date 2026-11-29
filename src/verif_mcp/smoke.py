@@ -122,7 +122,7 @@ def run() -> int:
 
             listed = _rpc(proc, "tools/list", {}, req_id=2)
             names = [t["name"] for t in (listed.get("result") or {}).get("tools") or []]
-            expected = {"search_chunks", "pack_context", "memory_search", "memory_write", "memory_list", "memory_ingest_log", "get_budget"}
+            expected = {"search_chunks", "pack_context", "pack_context_stepwise", "memory_search", "memory_write", "memory_list", "memory_ingest_log", "get_budget"}
             missing = expected - set(names)
             if missing:
                 raise SmokeError(f"tools/list missing {missing}; got {names}")

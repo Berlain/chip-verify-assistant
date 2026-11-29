@@ -17,6 +17,7 @@ from .memory import (
 )
 from .testplan import chunk_testplan
 from .pack import DEFAULT_CANDIDATE_K, DEFAULT_INPUT_BUDGET, MAX_INPUT_BUDGET, pack_context
+from .stepwise import DEFAULT_MAX_FOLLOWUPS, pack_context_stepwise
 from .store import ChunkStore
 from .systemverilog import chunk_systemverilog
 
@@ -107,6 +108,35 @@ def _print_pack(result, pack_out: Path | None) -> None:
             _print_dropped("dropped memory (over budget)", mem_over, id_attr="item_id")
         if mem_other:
             _print_dropped("dropped memory (other)", mem_other, id_attr="item_id")
+    if pack_out is not None:
+        pack_out.parent.mkdir(parents=True, exist_ok=True)
+        pack_out.write_text(json.dumps(result.to_record(), ensure_ascii=False, indent=2), encoding="utf-8")
+        print(f"\nwrote {pack_out}")
+
+
+def _print_stepwise(result, pack_out: Path | None) -> None:
+    stats = result.summary()
+    # Full packed text stays in --pack-out; stdout prints the trail and new citations.
+    print(json.dumps({k: v for k, v in stats.items() if k != "trail"}, ensure_ascii=False, indent=2))
+    for step in result.steps:
+        print(f"\n== step {step.step}: {step.query}")
+        print(f"   reason: {step.reason}")
+        print(
+            f"   retrieved {step.packed.packed_tokens}/{step.packed.retrieved_budget} "
+            f"unused={step.packed.unused_retrieved_tokens} "
+            f"items={len(step.packed.items)} new={len(step.new_items)}"
+        )
+        label = "packed items:" if step.step == 1 else "new items (deduplicated against earlier steps):"
+        print(f"   {label}")
+        rows = step.packed.items if step.step == 1 else step.new_items
+        if not rows:
+            print("     (none)")
+        for i, item in enumerate(rows, start=1):
+            print(f"     {i:3}. tokens={item.tokens:<5}  {item.source_type:<10}  {item.citation}")
+        if step.new_memory_items:
+            print("   new memory items:")
+            for i, item in enumerate(step.new_memory_items, start=1):
+                print(f"     {i:3}. tokens={item.tokens:<5}  {item.memory_type:<14}  {item.citation}")
     if pack_out is not None:
         pack_out.parent.mkdir(parents=True, exist_ok=True)
         pack_out.write_text(json.dumps(result.to_record(), ensure_ascii=False, indent=2), encoding="utf-8")
@@ -326,6 +356,21 @@ def main() -> None:
         default="auto",
         help="Log format for --memory-ingest-log (default: auto-detect vcs_compile, vcs_sim, or verdi_text)",
     )
+    parser.add_argument(
+        "--stepwise",
+        action="store_true",
+        help=(
+            "After the first pack, derive follow-up queries from cited first-pack "
+            "evidence and pack each under the same per-pack budgets (does not raise "
+            "the 20K/32K defaults or stuff the first pack)"
+        ),
+    )
+    parser.add_argument(
+        "--max-followups",
+        type=int,
+        default=DEFAULT_MAX_FOLLOWUPS,
+        help=f"Maximum follow-up packs after the first pack (default {DEFAULT_MAX_FOLLOWUPS}; only with --stepwise)",
+    )
     args = parser.parse_args()
 
     memory_cmds = (
@@ -365,11 +410,32 @@ def main() -> None:
         _cmd_memory_ingest_log(args)
         return
 
+    if args.stepwise and not args.pack:
+        parser.error("--stepwise requires --pack")
     if args.pack:
         explicit = [part.strip() for part in args.chunks.split(",") if part.strip()]
         if not args.query and not explicit:
             parser.error("--pack requires --query or --chunks")
         store = ChunkStore.load(args.pack)
+        if args.stepwise:
+            if not args.query:
+                parser.error("--stepwise requires --query")
+            if explicit:
+                parser.error("--stepwise does not take --chunks; follow-ups are derived from the first pack")
+            result = pack_context_stepwise(
+                store,
+                query=args.query,
+                input_budget=args.budget,
+                retrieved_budget=args.retrieved_budget,
+                memory_budget=args.memory_budget,
+                instruction_budget=args.instruction_budget,
+                candidate_k=args.k if args.k is not None else DEFAULT_CANDIDATE_K,
+                memory_store=_resolve_pack_memory(args),
+                memory_k=args.memory_k,
+                max_followups=args.max_followups,
+            )
+            _print_stepwise(result, args.pack_out)
+            return
         result = pack_context(
             store,
             query=args.query,

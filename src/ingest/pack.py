@@ -1,4 +1,10 @@
-"""Pack retrieved chunks into a fixed token budget, with a citation on every item."""
+"""Pack retrieved chunks into a fixed token budget, with a citation on every item.
+
+Single-shot packing lives here. When one 20K pack is not enough, use
+`ingest.stepwise.pack_context_stepwise` to derive follow-up queries from
+the first pack's cited evidence. Do not raise the default budgets or stuff
+unrelated slices into this first pack.
+"""
 
 from __future__ import annotations
 

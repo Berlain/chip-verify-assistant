@@ -34,6 +34,7 @@ No Python MCP SDK is required (stdlib only). There is nothing to `pip install` f
 
 - `search_chunks` — lexical search over the cited chunk index
 - `pack_context` — retrieve + pack to the locked budget; attaches memory when the store file exists
+- `pack_context_stepwise` — first pack as above, then follow-up packs derived from cited first-pack evidence (same per-pack budgets; does not raise defaults or stuff the first pack)
 - `memory_search` / `memory_write` / `memory_list` — verification memory (waveforms such as FSDB/VPD/VCD are rejected)
 - `memory_ingest_log` — parse a VCS compile/sim log or Verdi-exported failure text into cited `tool_result` items
 - `get_budget` — show the 32K / 64K bucket split and the 8K output reserve
