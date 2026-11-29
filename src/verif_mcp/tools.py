@@ -5,7 +5,7 @@ from __future__ import annotations
 from pathlib import Path
 from typing import Any
 
-from ingest.logs import LOG_KINDS, ingest_log
+from ingest.logs import LOG_KINDS, classify_parsed_log, ingest_log, parse_log, search_similar_failures
 from ingest.memory import MEMORY_TYPES, MemoryStore
 from ingest.pack import (
     DEFAULT_CANDIDATE_K,
@@ -336,4 +336,49 @@ class VerifTools:
             "sample": any(bool((it.extras or {}).get("sample")) for it in items),
             "items": [it.to_record() for it in items],
             "citations": [_cite_memory(it) for it in items],
+        }
+
+    def memory_search_similar(
+        self,
+        query: str = "",
+        from_file: str = "",
+        log_kind: str = "auto",
+        k: int = 8,
+    ) -> dict[str, Any]:
+        if not (query or "").strip() and not (from_file or "").strip():
+            raise ValueError("memory_search_similar requires query and/or from_file")
+        kind = (log_kind or "auto").strip().lower()
+        if kind not in LOG_KINDS:
+            raise ValueError(f"log_kind must be one of {LOG_KINDS}")
+        store = self._memory_store()
+        parsed = parse_log(from_file, kind=kind) if from_file else None
+        probe = classify_parsed_log(parsed) if parsed is not None else None
+        hits = search_similar_failures(
+            store,
+            query=query,
+            path=from_file or None,
+            kind=kind,
+            parsed=parsed,
+            k=int(k) if k is not None else 8,
+        )
+        return {
+            "query": query,
+            "from_file": from_file,
+            "k": k,
+            "store": str(self.memory),
+            "stats": store.stats(),
+            "probe": probe.to_record() if probe is not None else None,
+            "note": (
+                "C2 preparation on sample or public-format logs. "
+                "This is not C2 calibration and does not replace desensitized real logs."
+            ),
+            "hits": [
+                {
+                    **_cite_memory(item, score),
+                    "sample": bool((item.extras or {}).get("sample")),
+                    "failure_class": (item.extras or {}).get("failure_class"),
+                    "fingerprint": (item.extras or {}).get("failure_fingerprint"),
+                }
+                for score, item in hits
+            ],
         }

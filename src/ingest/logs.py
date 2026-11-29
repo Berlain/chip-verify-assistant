@@ -10,7 +10,7 @@ from __future__ import annotations
 import re
 from dataclasses import dataclass, field
 from pathlib import Path
-from typing import Iterable, Sequence
+from typing import Any, Iterable, Sequence
 
 from .memory import MemoryItem, MemoryStore, is_waveform_path, reject_waveform
 
@@ -29,8 +29,9 @@ _FILE_LINE_RE = re.compile(
     re.IGNORECASE,
 )
 # "rtl/i2c.sv", line 42   or   rtl/i2c.sv, line 42
+# Optional quotes around the path (common in real VCS text; still uncalibrated on C2 logs).
 _FILE_COMMA_LINE_RE = re.compile(
-    rf"{_SRC_PATH}\s*,\s*line\s+(?P<start>\d+)",
+    rf"[\"']?{_SRC_PATH}[\"']?\s*,\s*line\s+(?P<start>\d+)",
     re.IGNORECASE,
 )
 # Source window: rtl/i2c_controller_fsm.sv ..., approximately lines 160-181.
@@ -577,6 +578,312 @@ def parse_log(path: Path | str, kind: str = "auto") -> ParsedLog:
     return parsed
 
 
+
+# --- Failure classification (C2 preparation on sample / public-format logs) ---
+#
+# This is not C2. Classes and fingerprints are derived from the parse so
+# similar-failure recall can use them, not only lexical overlap. In-repo
+# sample fixtures stay labeled as samples, not confirmed failures. Real
+# desensitized company logs are still required before claiming C2.
+
+FAILURE_CLASS_SCHEMA = "c2prep.v1"
+MIN_SIMILAR_SCORE = 3.0
+
+_KIND_PHASE = {
+    "vcs_compile": "compile",
+    "vcs_sim": "sim",
+    "verdi_text": "debug",
+}
+
+_CLASS_RULES: tuple[tuple[re.Pattern[str], str], ...] = (
+    (re.compile(r"stretch[_\s-]*timeout", re.I), "stretch-timeout"),
+    (re.compile(r"clock[_\s-]*stretch", re.I), "clock-stretching"),
+    (re.compile(r"\bnacks?\b", re.I), "nack"),
+    (re.compile(r"\bcompile\s+failed\b|\bcompile-error\b", re.I), "compile-error"),
+    (re.compile(r"\bcompile\s+successful\b|\bcompile-success\b", re.I), "compile-success"),
+)
+
+_EVENT_ID_CLASS = {
+    "STRETCH_TIMEOUT": "stretch-timeout",
+    "NACK": "nack",
+}
+
+_EVENT_ID_RE = re.compile(r"\b([A-Z][A-Z0-9]*(?:_[A-Z0-9]+)+)\b")
+_TEST_NAME_RE = re.compile(r"\b([A-Za-z][\w]*_(?:[A-Za-z0-9]+_)+[A-Za-z0-9]+)\b")
+
+
+def _norm_event_id(raw: str) -> str:
+    token = re.sub(r"[^A-Za-z0-9]+", "_", (raw or "").strip()).strip("_")
+    return token.upper() if token else ""
+
+
+def _classes_from_text(*blobs: str) -> list[str]:
+    text = "\n".join(b for b in blobs if b)
+    found: list[str] = []
+    for pattern, name in _CLASS_RULES:
+        if pattern.search(text):
+            found.append(name)
+    return _unique(found)
+
+
+def _event_ids_from_text(text: str) -> list[str]:
+    """ALL_CAPS identifiers that already look like event ids (not a C2 guess list)."""
+    return _unique(_norm_event_id(m.group(1)) for m in _EVENT_ID_RE.finditer(text or ""))
+
+
+def fingerprint_key(*, test_name: str, event_ids: Sequence[str], classes: Sequence[str], phase: str = "") -> str:
+    parts: list[str] = []
+    if test_name:
+        parts.append(f"test={test_name.strip().lower()}")
+    ids = _unique(_norm_event_id(i) for i in event_ids)
+    if ids:
+        parts.append("ids=" + ",".join(sorted(ids)))
+    cls = _unique(c.strip().lower() for c in classes if c)
+    if cls:
+        parts.append("class=" + ",".join(sorted(cls)))
+    if not parts and phase:
+        parts.append(f"phase={phase}")
+    return "|".join(parts)
+
+
+@dataclass
+class FailureClass:
+    """Stable class/fingerprint for a parsed failure. Sample logs are not confirmed failures."""
+
+    schema: str = FAILURE_CLASS_SCHEMA
+    phase: str = ""
+    event_ids: list[str] = field(default_factory=list)
+    classes: list[str] = field(default_factory=list)
+    test_name: str = ""
+    symbols: list[str] = field(default_factory=list)
+    source_citations: list[str] = field(default_factory=list)
+    fingerprint: str = ""
+    sample: bool = False
+
+    def to_record(self) -> dict[str, Any]:
+        return {
+            "schema": self.schema or FAILURE_CLASS_SCHEMA,
+            "phase": self.phase,
+            "event_ids": list(self.event_ids),
+            "classes": list(self.classes),
+            "test_name": self.test_name,
+            "symbols": list(self.symbols),
+            "source_citations": list(self.source_citations),
+            "fingerprint": self.fingerprint,
+            "sample": bool(self.sample),
+        }
+
+    @classmethod
+    def from_record(cls, rec: dict[str, Any] | None) -> "FailureClass | None":
+        if not isinstance(rec, dict):
+            return None
+        event_ids = _unique(_norm_event_id(i) for i in (rec.get("event_ids") or []))
+        classes = _unique(str(c).strip().lower() for c in (rec.get("classes") or []) if c)
+        test_name = str(rec.get("test_name") or "").strip()
+        phase = str(rec.get("phase") or "").strip()
+        fp = str(rec.get("fingerprint") or "").strip() or fingerprint_key(
+            test_name=test_name, event_ids=event_ids, classes=classes, phase=phase
+        )
+        if not fp and not test_name and not event_ids and not classes and not phase:
+            return None
+        return cls(
+            schema=str(rec.get("schema") or FAILURE_CLASS_SCHEMA),
+            phase=phase,
+            event_ids=event_ids,
+            classes=classes,
+            test_name=test_name,
+            symbols=_unique(str(s) for s in (rec.get("symbols") or []) if s),
+            source_citations=_unique(str(s) for s in (rec.get("source_citations") or []) if s),
+            fingerprint=fp,
+            sample=bool(rec.get("sample")),
+        )
+
+
+def classify_parsed_log(parsed: ParsedLog) -> FailureClass:
+    phase = _KIND_PHASE.get(parsed.kind, parsed.kind)
+    event_ids = _unique(_norm_event_id(ev.event_id) for ev in parsed.events if ev.event_id)
+    classes = _classes_from_text(
+        parsed.test_name,
+        parsed.status,
+        parsed.summary,
+        " ".join(parsed.tags),
+        " ".join(ev.event_id + " " + ev.message for ev in parsed.events),
+        str(parsed.extras.get("message") or ""),
+    )
+    for eid in event_ids:
+        if eid in _EVENT_ID_CLASS:
+            classes.append(_EVENT_ID_CLASS[eid])
+        else:
+            kebab = eid.lower().replace("_", "-")
+            if kebab in {"stretch-timeout", "clock-stretching", "nack", "compile-error", "compile-success"}:
+                classes.append(kebab)
+    if phase == "compile":
+        status = (parsed.status or "").lower()
+        if "fail" in status or any(ev.severity == "error" for ev in parsed.events):
+            classes.append("compile-error")
+        elif "success" in status:
+            classes.append("compile-success")
+        else:
+            classes.append("compile")
+    classes = _unique(classes)
+    cites = [c.loc() for c in parsed.source_citations]
+    if parsed.log_citation:
+        cites = _unique([parsed.log_citation.loc(), *cites])
+    fp = fingerprint_key(test_name=parsed.test_name, event_ids=event_ids, classes=classes, phase=phase)
+    return FailureClass(
+        phase=phase,
+        event_ids=event_ids,
+        classes=classes,
+        test_name=(parsed.test_name or "").strip(),
+        symbols=list(parsed.symbols),
+        source_citations=[c.loc() for c in parsed.source_citations],
+        fingerprint=fp,
+        sample=bool(parsed.sample_fixture),
+    )
+
+
+def classify_query(query: str) -> FailureClass | None:
+    text = (query or "").strip()
+    if not text:
+        return None
+    classes = _classes_from_text(text)
+    event_ids = [eid for eid in _event_ids_from_text(text) if eid in _EVENT_ID_CLASS or eid.endswith("TIMEOUT") or eid == "NACK"]
+    for eid in event_ids:
+        mapped = _EVENT_ID_CLASS.get(eid, eid.lower().replace("_", "-"))
+        if mapped:
+            classes.append(mapped)
+    test_name = ""
+    named = _TEST_NAME_RE.search(text)
+    if named:
+        test_name = named.group(1)
+        classes.extend(_classes_from_text(test_name))
+    classes = _unique(classes)
+    fp = fingerprint_key(test_name=test_name, event_ids=event_ids, classes=classes)
+    if not fp:
+        return None
+    return FailureClass(
+        phase="",
+        event_ids=_unique(event_ids),
+        classes=classes,
+        test_name=test_name,
+        symbols=_symbol_candidates(text),
+        fingerprint=fp,
+        sample=False,
+    )
+
+
+def failure_class_from_item(item: MemoryItem) -> FailureClass | None:
+    extras = item.extras or {}
+    parsed = FailureClass.from_record(extras.get("failure_class") if isinstance(extras, dict) else None)
+    if parsed is not None:
+        parsed.sample = bool(parsed.sample or extras.get("sample"))
+        return parsed
+    return None
+
+
+def similar_failure_score(probe: FailureClass, other: FailureClass) -> float:
+    """Score similar failures by class/fingerprint overlap, not raw lexical overlap."""
+    if probe is None or other is None:
+        return 0.0
+    score = 0.0
+    if probe.fingerprint and other.fingerprint and probe.fingerprint == other.fingerprint:
+        score += 8.0
+    if probe.test_name and other.test_name and probe.test_name.lower() == other.test_name.lower():
+        score += 6.0
+    q_ids, o_ids = set(probe.event_ids), set(other.event_ids)
+    if q_ids and o_ids:
+        score += 4.0 * len(q_ids & o_ids) / len(q_ids | o_ids)
+    q_cls, o_cls = set(probe.classes), set(other.classes)
+    shared = q_cls & o_cls
+    if shared:
+        score += 4.0 + 2.0 * len(shared) / max(len(q_cls | o_cls), 1)
+    q_sym = {s.lower() for s in probe.symbols if s}
+    o_sym = {s.lower() for s in other.symbols if s}
+    if q_sym and o_sym:
+        score += min(1.0, len(q_sym & o_sym) / len(q_sym | o_sym))
+    q_src = {s.split(":")[0].lower() for s in probe.source_citations if s}
+    o_src = {s.split(":")[0].lower() for s in other.source_citations if s}
+    if q_src and o_src:
+        score += 0.4 * len(q_src & o_src) / len(q_src | o_src)
+    # Compile vs sim/debug should not crowd a functional failure just by shared RTL names.
+    if probe.phase == "compile" and other.phase and other.phase != "compile":
+        score -= 2.0
+    if other.phase == "compile" and probe.phase and probe.phase != "compile":
+        score -= 2.0
+    return score
+
+
+def _item_log_paths(item: MemoryItem) -> set[str]:
+    paths = {item.path}
+    extras = item.extras or {}
+    if extras.get("from_log"):
+        paths.add(str(extras["from_log"]))
+    return {p for p in paths if p}
+
+
+def search_similar_failures(
+    store: MemoryStore,
+    *,
+    query: str = "",
+    path: Path | str | None = None,
+    kind: str = "auto",
+    parsed: ParsedLog | None = None,
+    item: MemoryItem | None = None,
+    k: int = 8,
+    exclude_item_ids: Iterable[str] | None = None,
+    exclude_paths: Iterable[str] | None = None,
+    min_score: float = MIN_SIMILAR_SCORE,
+) -> list[tuple[float, MemoryItem]]:
+    """Retrieve past failures by class/fingerprint.
+
+    Probe may be a parsed log, a log path, a memory item, or a query string.
+    Hits always keep their path:line citations. Items without a stored
+    failure_class are skipped so unlabeled conclusions are not forced in.
+    """
+    probe: FailureClass | None = None
+    skip_ids = {s for s in (exclude_item_ids or []) if s}
+    skip_paths = {str(p) for p in (exclude_paths or []) if p}
+    if item is not None:
+        skip_ids.add(item.item_id)
+        skip_paths.update(_item_log_paths(item))
+        probe = failure_class_from_item(item)
+    if parsed is None and path is not None:
+        parsed = parse_log(path, kind=kind)
+        skip_paths.add(citation_path(path))
+        skip_paths.add(str(path))
+        try:
+            skip_paths.add(str(Path(path).resolve()))
+        except OSError:
+            pass
+    if parsed is not None:
+        probe = classify_parsed_log(parsed)
+        skip_paths.add(parsed.source_path)
+        if parsed.log_citation:
+            skip_paths.add(parsed.log_citation.path)
+    if probe is None:
+        probe = classify_query(query)
+    if probe is None or not store.items:
+        return []
+    if k < 1:
+        return []
+
+    ranked: list[tuple[float, MemoryItem]] = []
+    for cand in store.items:
+        if cand.item_id in skip_ids:
+            continue
+        if _item_log_paths(cand) & skip_paths:
+            continue
+        other = failure_class_from_item(cand)
+        if other is None:
+            continue
+        score = similar_failure_score(probe, other)
+        if score < min_score:
+            continue
+        ranked.append((score, cand))
+    ranked.sort(key=lambda pair: pair[0], reverse=True)
+    return ranked[:k]
+
+
 def format_tool_result_text(
     parsed: ParsedLog,
     *,
@@ -584,6 +891,7 @@ def format_tool_result_text(
     lines: Sequence[str] | None = None,
     sample: bool = False,
     extra_note: str = "",
+    failure_class: FailureClass | None = None,
 ) -> str:
     parts: list[str] = []
     if sample or parsed.sample_fixture:
@@ -599,6 +907,14 @@ def format_tool_result_text(
         parts.append(f"status: {parsed.status}")
     if parsed.summary:
         parts.append(f"summary: {parsed.summary}")
+    if failure_class is not None:
+        class_s = ", ".join(failure_class.classes) or failure_class.phase
+        if class_s:
+            parts.append(f"failure class: {class_s}")
+        if failure_class.event_ids:
+            parts.append("event ids: " + ", ".join(failure_class.event_ids))
+        if failure_class.fingerprint:
+            parts.append(f"fingerprint: {failure_class.fingerprint}")
     if parsed.source_citations:
         parts.append("source citations:")
         for src in parsed.source_citations:
@@ -665,6 +981,9 @@ def ingest_log(
 
     written: list[MemoryItem] = []
     primary = parsed.log_citation
+    klass = classify_parsed_log(parsed)
+    if sample:
+        klass.sample = True
     extras = {
         "tool": parsed.kind,
         "tool_name": parsed.tool_name,
@@ -673,6 +992,8 @@ def ingest_log(
         "status": parsed.status,
         "mentioned_paths": parsed.mentioned_paths,
         "source_citations": [c.loc() for c in parsed.source_citations],
+        "failure_class": klass.to_record(),
+        "failure_fingerprint": klass.fingerprint,
         **{k: v for k, v in parsed.extras.items() if k in {"time", "errors", "warnings"}},
     }
     if sample:
@@ -683,7 +1004,9 @@ def ingest_log(
     written.append(
         store.write(
             "tool_result",
-            format_tool_result_text(parsed, cite=primary, lines=lines, sample=sample),
+            format_tool_result_text(
+                parsed, cite=primary, lines=lines, sample=sample, failure_class=klass
+            ),
             primary.path,
             primary.start_line,
             primary.end_line,
@@ -711,6 +1034,7 @@ def ingest_log(
                     lines=lines,
                     sample=sample,
                     extra_note=f"Cited source window from {parsed.source_path}.",
+                    failure_class=klass,
                 ),
                 src.path,
                 src.start_line,

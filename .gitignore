@@ -26,6 +26,9 @@ venv/
 # C1 opt-in sample ingest output (do not overwrite default memory)
 data/memory/samples/c1_fixture_memory.jsonl
 
+# C2-prep sample/similar-failure fixture (do not overwrite default memory)
+data/memory/samples/c2_prep_fixture_memory.jsonl
+
 # B2 opt-in NACK conclusion fixture (do not overwrite default memory)
 data/memory/samples/nack_fixture_memory.jsonl
 

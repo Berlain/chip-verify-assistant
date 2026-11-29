@@ -356,6 +356,29 @@ class MemoryStore:
         ranked = sorted(scores.items(), key=lambda x: x[1], reverse=True)[:k]
         return [(score, self.items[i]) for i, score in ranked]
 
+    def search_similar(
+        self,
+        query: str = "",
+        k: int = 8,
+        *,
+        path: Path | str | None = None,
+        kind: str = "auto",
+        item: MemoryItem | None = None,
+        min_score: float | None = None,
+    ) -> list[tuple[float, MemoryItem]]:
+        """Recall similar past failures by class/fingerprint (C2 preparation, not C2)."""
+        from .logs import MIN_SIMILAR_SCORE, search_similar_failures
+
+        return search_similar_failures(
+            self,
+            query=query,
+            path=path,
+            kind=kind,
+            item=item,
+            k=k,
+            min_score=MIN_SIMILAR_SCORE if min_score is None else min_score,
+        )
+
     def stats(self) -> dict[str, Any]:
         by_type: dict[str, int] = defaultdict(int)
         for item in self.items:
@@ -418,6 +441,14 @@ def pack_memory(
         else:
             seen = {c.item_id for c in candidates}
             candidates = candidates + [c for c in searched if c.item_id not in seen]
+        # C2 preparation: also offer class/fingerprint-similar failures already
+        # in memory. Do not raise the pack budget; skip items below the similar
+        # threshold so unrelated compile logs are not stuffed in.
+        from .logs import search_similar_failures
+
+        similar = [item for _, item in search_similar_failures(store, query=query, k=candidate_k)]
+        seen = {c.item_id for c in candidates}
+        candidates = candidates + [item for item in similar if item.item_id not in seen]
     if diversify_types and candidates:
         candidates = _diversify(candidates)
 

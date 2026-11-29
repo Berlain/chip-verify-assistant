@@ -2,7 +2,7 @@
 
 本文记录线 B 的两项质量债：让一期漏掉的 testplan / ToO / vseq 更容易进入默认 20K 检索桶（B1），以及记忆检索的简单词干和 Controller NACK 记忆项（B2）。预算规则不变：默认 32K 输入（约 20K 检索 / 6K 记忆 / 6K 说明），上限 64K，8K 输出预留。不会靠抬高默认预算来“填缺口”。每条打包结果仍带 path:start-end 引用。
 
-操作说明与 C1 日志导入见 [log-ingest.md](log-ingest.md)。验收口径仍以 [offline-deploy.md](offline-deploy.md) 为准。一次 20K 包不够时，用下面的分步取证再取一包，不要抬默认预算，也不要把无关切片硬塞进首包。
+操作说明与 C1 日志导入、以及样例日志上的失败分类和同类失败召回（C2 预备，不是 C2）见 [log-ingest.md](log-ingest.md)。验收口径仍以 [offline-deploy.md](offline-deploy.md) 为准。一次 20K 包不够时，用下面的分步取证再取一包，不要抬默认预算，也不要把无关切片硬塞进首包。
 
 ## 重新导入索引（B1 切块变更后需要）
 

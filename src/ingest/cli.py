@@ -5,7 +5,7 @@ import json
 from pathlib import Path
 
 from .docs import chunk_html, chunk_markdown
-from .logs import LOG_KINDS, ingest_log
+from .logs import LOG_KINDS, classify_parsed_log, ingest_log, parse_log, search_similar_failures
 from .memory import (
     DEFAULT_MEMORY_K,
     DEFAULT_MEMORY_PATH,
@@ -268,6 +268,61 @@ def _cmd_memory_ingest_log(args) -> None:
         print(f"- {item.memory_type:<14}  {item.citation()}{sample}")
 
 
+def _cmd_memory_similar(args) -> None:
+    if not args.from_file and not args.query:
+        raise SystemExit("--memory-similar requires --from-file and/or --query")
+    try:
+        if args.from_file:
+            reject_waveform(args.from_file)
+        store = MemoryStore.load(_memory_path(args))
+        parsed = parse_log(args.from_file, kind=args.log_kind) if args.from_file else None
+        probe = classify_parsed_log(parsed) if parsed is not None else None
+        hits = search_similar_failures(
+            store,
+            query=args.query,
+            path=args.from_file,
+            kind=args.log_kind,
+            parsed=parsed,
+            k=args.k if args.k is not None else 8,
+        )
+    except ValueError as exc:
+        raise SystemExit(str(exc)) from exc
+    payload = {
+        "store": str(store.path),
+        "query": args.query,
+        "from_file": str(args.from_file) if args.from_file else "",
+        "probe": probe.to_record() if probe is not None else None,
+        "note": (
+            "C2 preparation on sample or public-format logs. "
+            "This is not C2 calibration and does not replace desensitized real logs."
+        ),
+        "hits": [
+            {
+                "score": round(float(score), 4),
+                "citation": item.citation(),
+                "path": item.path,
+                "start_line": item.start_line,
+                "end_line": item.end_line,
+                "item_id": item.item_id,
+                "memory_type": item.memory_type,
+                "title": item.title,
+                "sample": bool((item.extras or {}).get("sample")),
+                "failure_class": (item.extras or {}).get("failure_class"),
+                "fingerprint": (item.extras or {}).get("failure_fingerprint"),
+            }
+            for score, item in hits
+        ],
+    }
+    print(json.dumps(payload, ensure_ascii=False, indent=2))
+    if not hits:
+        print("  (no similar failures)")
+        return
+    print(f"similar failures: {len(hits)}")
+    for score, item in hits:
+        sample = "  [sample]" if (item.extras or {}).get("sample") else ""
+        print(f"- {score:.2f}  {item.memory_type:<14} tokens={item.tokens:<4}  {item.citation()}{sample}")
+
+
 def _resolve_pack_memory(args) -> MemoryStore | None:
     if args.no_memory:
         return None
@@ -343,6 +398,14 @@ def main() -> None:
     parser.add_argument("--item-id", type=str, default="", help="Optional stable memory id (default: hash of type/path/lines/title)")
     parser.add_argument("--sample", action="store_true", help="Mark a written memory item as a sample fixture")
     parser.add_argument(
+        "--memory-similar",
+        action="store_true",
+        help=(
+            "Recall similar past failures by class/fingerprint from a log and/or --query "
+            "(C2 preparation on sample logs; not a substitute for real-log C2 calibration)"
+        ),
+    )
+    parser.add_argument(
         "--memory-ingest-log",
         action="store_true",
         help=(
@@ -380,11 +443,13 @@ def main() -> None:
         args.memory_seed_samples,
         args.memory_seed_nack,
         args.memory_ingest_log,
+        args.memory_similar,
     )
     if sum(bool(flag) for flag in memory_cmds) > 1:
         parser.error(
             "choose only one of --memory-write, --memory-search, --memory-list, "
-            "--memory-seed-samples, --memory-seed-nack, --memory-ingest-log"
+            "--memory-seed-samples, --memory-seed-nack, --memory-ingest-log, "
+            "--memory-similar"
         )
     if any(memory_cmds) and args.pack:
         parser.error("memory write/search/list/seed/ingest-log cannot be combined with --pack")
@@ -408,6 +473,9 @@ def main() -> None:
         return
     if args.memory_ingest_log:
         _cmd_memory_ingest_log(args)
+        return
+    if args.memory_similar:
+        _cmd_memory_similar(args)
         return
 
     if args.stepwise and not args.pack:

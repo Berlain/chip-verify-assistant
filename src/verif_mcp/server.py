@@ -191,6 +191,30 @@ def _tool_schemas() -> list[dict[str, Any]]:
                 "required": ["from_file"],
             },
         },
+        {
+            "name": "memory_search_similar",
+            "description": (
+                "Recall similar past failures from verification memory by class/"
+                "fingerprint, not only lexical overlap. Accepts a query and/or a "
+                "text log path (from_file). C2 preparation on sample or public-"
+                "format logs; not a substitute for calibrating on desensitized "
+                "real company logs. Raw waveforms are rejected. Hits keep path:line "
+                "citations."
+            ),
+            "inputSchema": {
+                "type": "object",
+                "properties": {
+                    "query": {"type": "string"},
+                    "from_file": {"type": "string"},
+                    "log_kind": {
+                        "type": "string",
+                        "enum": ["auto", "vcs_compile", "vcs_sim", "verdi_text"],
+                        "default": "auto",
+                    },
+                    "k": {"type": "integer", "default": 8, "minimum": 1},
+                },
+            },
+        },
     ]
 
 
@@ -296,6 +320,12 @@ def bind_tools(svc: VerifTools) -> dict[str, ToolHandler]:
             from_file=args.get("from_file", "") or "",
             log_kind=args.get("log_kind", "auto") or "auto",
             sample=bool(args.get("sample", False)),
+        ),
+        "memory_search_similar": lambda args: svc.memory_search_similar(
+            query=args.get("query", "") or "",
+            from_file=args.get("from_file", "") or "",
+            log_kind=args.get("log_kind", "auto") or "auto",
+            k=int(args["k"]) if "k" in args else 8,
         ),
     }
 

@@ -37,6 +37,7 @@ No Python MCP SDK is required (stdlib only). There is nothing to `pip install` f
 - `pack_context_stepwise` — first pack as above, then follow-up packs derived from cited first-pack evidence (same per-pack budgets; does not raise defaults or stuff the first pack)
 - `memory_search` / `memory_write` / `memory_list` — verification memory (waveforms such as FSDB/VPD/VCD are rejected)
 - `memory_ingest_log` — parse a VCS compile/sim log or Verdi-exported failure text into cited `tool_result` items
+- `memory_search_similar` — recall similar past failures by class/fingerprint (C2 preparation on sample logs; not a substitute for real-log C2 calibration)
 - `get_budget` — show the 32K / 64K bucket split and the 8K output reserve
 
 Locked budget: default 32K input (~20K retrieved, 6K memory, 6K instructions), cap 64K, 8K reserved for model output, citations on every packed item. Do not fill a 256K window.
