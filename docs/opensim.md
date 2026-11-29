@@ -58,7 +58,16 @@ PYTHONPATH=src python3 -m opensim.cli run --test test_addr_ack --trace
 PYTHONPATH=src python3 -m opensim.cli autotb --no-llm
 ```
 
-确定性路径根据 DUT 端口填充 `sim/tb/templates/tb_smoke.sv.tpl`，生成可编译的地址 ACK 冒烟 TB 并真正跑一遍。只有同时给出 `--llm` 且环境里已有 `DASHSCOPE_API_KEY` 时才会尝试调用 DashScope；失败则回退到模板。不要指望它给任意 RTL 或 UVM 写完整验证环境。
+确定性路径根据 DUT 端口填充 `sim/tb/templates/tb_smoke.sv.tpl`，生成可编译的地址 ACK 冒烟 TB 并真正跑一遍。只有同时给出 `--llm` 且环境里已有 `DASHSCOPE_API_KEY` 时才会尝试调用 DashScope。不要指望它给任意 RTL 或 UVM 写完整验证环境。
+
+模型写 TB 会走多层防护，不只改提示词：
+
+- 提示里给出短骨架：先声明 `clk` / `rst_n` 和 DUT 端口，再 `` `include "i2c_lite_bfm.svh" ``，最后才是激励；并写明 BFM 是文本插入、依赖外围模块里已声明的信号，禁止编造端口，也不提播种钩子。
+- 生成后先做确定性整理：若 include 出现在 module 外、或出现在该头文件所引用的信号声明之前，就把它移到声明之后（必要时补上这些信号的 `logic` 声明）。所需标识符从被包含的头文件推导（`Assumes:` / `Requires:` 注释，或对 `posedge` / 赋值左端的保守推断），而不是写死 `clk` 或 `i2c_lite_bfm.svh`。
+- 若仍然编译失败，把带引用的编译错误和原稿送回模型，只允许再修一轮。
+- 都失败才回退到模板。方法名如实记录为 `llm`、`llm-normalized`、`llm-repaired`（或 `llm-repaired-normalized`）、`llm-compile-fail-fallback-template` 等。模板回退不会被记成模型或 normalize/repair 成功。
+
+`tests/fixtures/opensim/autotb_live_*.sv` 保存了此前因 include 顺序而编译失败的实跑回复，单测要求整理后能编译并通过冒烟。
 
 ### 3. 回归
 
@@ -110,15 +119,31 @@ PYTHONPATH=src python3 -m opensim.cli closed-loop --no-llm --fallback-scripted
 
 产物写到 `notes/opensim-loop/`（可用 `--artifacts` 改）：提示词、模型回复、编译/仿真日志、打包文本、`summary.json`。写入前会去掉密钥。若模型输出无法应用，会记成 `unusable` 或 `error`，并如实报告 fail-then-pass 或 fail-then-still-fail。只有显式加上 `--fallback-scripted` 时才会做脚本修补，且不会把这次修补说成模型成功。
 
+补丁解析会尽量从杂乱的模型输出里抽出一段可用的唯一 SEARCH/REPLACE 或 unified diff，只打在工作副本上。可接受的格式包括：unified diff（可用 diff 代码围栏）、任意合理数量短横线的 `--- SEARCH` / `--- REPLACE`、`BEGIN PATCH` / `END PATCH`、围栏化的 search / replace 块（大小写、额外语言标签、邻近别名），以及夹在散文或多余围栏里的补丁。对不上、会删掉 `module i2c_lite_target`、或目标不在工作副本里的补丁会如实拒绝。先前被拒的实跑回复保存在 `tests/fixtures/opensim/patch_live_*.txt`。
+
 单独的 `autotb --llm` / `autofix --repair llm` 仍然可用，但真正的打包闭环请走 `closed-loop`。
 
 ## 测试
 
 ```bash
-PYTHONPATH=src python3 -m unittest tests.test_opensim tests.test_opensim_loop tests.test_log_ingest tests.test_pack_gaps tests.test_stem_and_nack tests.test_html_ingest -v
+PYTHONPATH=src python3 -m unittest tests.test_opensim tests.test_opensim_loop tests.test_opensim_guards tests.test_opensim_autotb_general tests.test_log_ingest tests.test_pack_gaps tests.test_stem_and_nack tests.test_html_ingest -v
 ```
 
-`tests.test_opensim` 与 `tests.test_opensim_loop` 不要求 DashScope。后者覆盖打包引用、补丁只打在工作副本、以及 `--no-llm` 闭环的如实报告。C1/B1/B2/B3 的既有单测应继续通过。
+`tests.test_opensim`、`tests.test_opensim_loop`、`tests.test_opensim_guards` 与 `tests.test_opensim_autotb_general` 不要求 DashScope。它们覆盖打包引用、补丁只打在工作副本、`--no-llm` 闭环的如实报告、用实跑夹具验证 auto-TB 整理/修复和补丁解析，以及第二颗非 I2C 教学 DUT（`byte_reg`，时钟/复位名为 `clk_i` / `rst_ni`）上的骨架机制。C1/B1/B2/B3 的既有单测应继续通过。
+
+
+## 哪些是通用机制，哪些是 DUT 专用
+
+这套 auto-TB **机制**（短骨架 → 按头文件整理 include 顺序 → 编译失败时把带引用的错误送回模型再修一轮 → 最后才回退模板，且不把模板说成模型成功）可以用于不止 `i2c_lite_target` 这一颗教学 DUT。可复用的规则是：
+
+- 先声明时钟、复位和 DUT 端口（端口从 DUT 声明解析，含位宽），再写任何会引用这些名字的 `` `include ``；不要编造端口。
+- 被包含头文件需要的标识符从该头文件得出，而不是写死 `clk` / `rst_n` / `i2c_lite_bfm.svh`。
+- 没有 `include` 的纯模块 TB，只要本身合法，就按原稿编译，不会被改写成 I2C 模板。
+- 模板只做最后兜底，方法名必须带 `fallback-template`。
+
+协议相关的部分仍是 DUT 专用的，放在 profile 里：I2C 的 START/地址/ACK 激励和 `i2c_lite_bfm.svh`，以及 `byte_reg` 的写 8'hA5 / 回读和 `byte_reg_bfm.svh`。默认闭环和金测试仍然只覆盖 I2C 那一套。
+
+这**仍然不是**通用 UVM 生成器，也不是官方 OpenTitan I2C UVM，也不是 VCS/Verdi。换一套完全不同的总线、带参数化接口、多时钟域、或没有文本 include 的 package BFM，现有 profile 不会自动变出正确激励；需要为那个 DUT 补协议层。可以诚实地说：比「只为 I2C 教学 DUT 特写」更通用，但还是原型。
 
 ## 能力边界
 
