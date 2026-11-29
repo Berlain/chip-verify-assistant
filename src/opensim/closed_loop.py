@@ -22,7 +22,7 @@ from pathlib import Path
 from ingest.memory import reject_waveform
 from ingest.pack import DEFAULT_INPUT_BUDGET
 
-from .autotb import generate_testbench, parse_dut, render_template
+from .autotb import run_autotb
 from .failpack import pack_failure_context
 from .llm import (
     DEFAULT_MODEL,
@@ -153,126 +153,52 @@ def run_closed_loop(
     # --- Stage 1: auto-TB against the golden (correct) DUT ---
     tb_dir = artifacts / "autotb"
     tb_path = tb_dir / "tb_generated_smoke.sv"
-    autotb_method = "template"
-    autotb_model = None
-    autotb_error = None
-    dut_info = parse_dut(golden)
-    cited = _cited_dut(golden, "sim/rtl/i2c_lite_target.sv")
-    prompt = (
-        "Write a self-contained SystemVerilog testbench named tb_generated_smoke "
-        "for this I2C-like target. Use timescale 1ns/1ps, a 10ns clock, "
-        '`include "i2c_lite_bfm.svh", $dumpfile("trace.vcd") and $dumpvars. '
-        "Send I2C START + address 7'h42 + W, expect ACK on sda_oe, then STOP. "
-        "Log with the [OPENSIM] prefix and finish with "
-        "[OPENSIM] PASS test_generated_smoke or [OPENSIM] FAIL test_generated_smoke. "
-        "Do not invent ports. Keep the testbench under 120 lines. Return only SystemVerilog.\n\n"
-        f"DUT (cited source; this is not a raw waveform):\n{cited}\n"
+    autotb = run_autotb(
+        dut=golden,
+        out_dir=tb_dir,
+        use_llm=use_llm,
+        work_dir=work / "autotb",
+        root=root,
+        trace=False,
+        artifacts=artifacts,
     )
-    _write(artifacts / "01_autotb_prompt.txt", prompt)
-    tb_text = render_template(dut_info)
-    if use_llm:
-        try:
-            chat_result = chat(
-                [
-                    {
-                        "role": "system",
-                        "content": "You write compact Verilator-friendly SystemVerilog testbenches from cited RTL.",
-                    },
-                    {"role": "user", "content": prompt},
-                ]
-            )
+    if autotb.raw_reply is not None or autotb.repair_reply is not None or (
+        use_llm and autotb.method != "template"
+    ):
+        # A model call was attempted (success, normalize, repair, or error/fallback).
+        if autotb.raw_reply is not None or autotb.method != "template":
             report.llm_invoked = True
-            autotb_model = chat_result.model
-            report.model = chat_result.model or report.model
-            _write(artifacts / "01_autotb_response.txt", chat_result.content)
-            _write(
-                artifacts / "01_autotb_meta.json",
-                json.dumps(
-                    {
-                        "requested_model": chat_result.requested_model,
-                        "model": chat_result.model,
-                        "usage": chat_result.usage,
-                    },
-                    indent=2,
-                )
-                + "\n",
-            )
-            import re as _re
-
-            fence = _re.search(
-                r"```(?:systemverilog|verilog|sv)?\s*([\s\S]*?)```",
-                chat_result.content,
-            )
-            candidate = fence.group(1) if fence else chat_result.content
-            if "module" in candidate and "$display" in candidate:
-                tb_text = candidate
-                autotb_method = "llm"
-            else:
-                autotb_method = "llm-unusable-fallback-template"
-                autotb_error = "model output was not a usable SystemVerilog testbench"
-        except (LLMError, TimeoutError, OSError) as exc:
-            report.llm_invoked = True
-            autotb_method = "llm-error-fallback-template"
-            autotb_error = redact(str(exc))
-            _write(artifacts / "01_autotb_error.txt", autotb_error)
+    if autotb.model:
+        report.model = autotb.model or report.model
+    autotb_method = autotb.method
+    smoke = autotb.sim
+    if smoke is not None and smoke.passed:
+        status = "pass"
+        detail = f"compiled and ran via {autotb_method}"
+        if autotb.normalize_reason and autotb_method.endswith("normalized"):
+            detail += f" ({autotb.normalize_reason})"
+    elif smoke is not None:
+        status = "fail"
+        detail = f"compiled but smoke test failed via {autotb_method}"
     else:
-        _write(artifacts / "01_autotb_response.txt", "(deterministic template; LLM not invoked)\n")
-
-    _write(tb_path, tb_text)
-    try:
-        smoke = run_test(
-            "test_generated_smoke",
-            dut=golden,
-            work_dir=work / "autotb",
-            root=root,
-            trace=False,
-            tb=tb_path,
-            top="tb_generated_smoke",
-        )
-        _write(artifacts / "01_autotb_sim.log", smoke.log_text)
-        if smoke.passed:
-            status = "pass"
-            detail = f"compiled and ran via {autotb_method}"
-        else:
-            status = "fail"
-            detail = f"compiled but smoke test failed via {autotb_method}"
-        if autotb_error:
-            detail = f"{detail}; {autotb_error}"
-    except OpensimError as exc:
-        smoke = None
-        status = "fail" if autotb_method.startswith("llm") else "error"
-        # If the LLM TB did not compile, fall back to the template and try once more.
-        detail = redact(str(exc))
-        _write(artifacts / "01_autotb_compile_error.txt", detail)
-        if autotb_method == "llm":
-            autotb_method = "llm-compile-fail-fallback-template"
-            _write(tb_path, render_template(dut_info))
-            try:
-                smoke = run_test(
-                    "test_generated_smoke",
-                    dut=golden,
-                    work_dir=work / "autotb_fallback",
-                    root=root,
-                    trace=False,
-                    tb=tb_path,
-                    top="tb_generated_smoke",
-                )
-                _write(artifacts / "01_autotb_fallback_sim.log", smoke.log_text)
-                status = "pass" if smoke.passed else "fail"
-                detail = (
-                    f"LLM testbench did not compile; template fallback "
-                    f"{'passed' if smoke.passed else 'failed'}. First error: {detail[:300]}"
-                )
-            except OpensimError as exc2:
-                status = "error"
-                detail = redact(f"LLM TB failed to compile; template fallback also failed: {exc2}")
+        status = "error"
+        detail = redact(autotb.compile_error or "autotb did not produce a simulation result")
+    if autotb.compile_error and "fallback" in autotb_method:
+        status = "pass" if (smoke is not None and smoke.passed) else status
+        if smoke is not None and smoke.passed and "fallback-template" in autotb_method:
+            detail = (
+                f"model testbench did not compile; template fallback passed. "
+                f"First error: {redact(autotb.compile_error)[:300]}"
+            )
+        elif autotb.compile_error:
+            detail = f"{detail}; {redact(autotb.compile_error)[:300]}"
     report.stages.append(
         StageResult(
             name="autotb",
             status=status,
             detail=detail,
             artifacts={"tb": str(tb_path)},
-            model=autotb_model,
+            model=autotb.model,
             method=autotb_method,
         )
     )
@@ -394,9 +320,10 @@ def run_closed_loop(
             "slices with path:line citations), propose a MINIMAL RTL patch that "
             "fixes the failure. Do not dump or request raw waveforms (VCD/FST/FSDB). "
             "Do not invent files outside this working copy of the DUT. "
-            "Return a unified diff, a --- SEARCH / --- REPLACE block, or "
-            "fenced ```search / ```replace blocks, against "
-            "i2c_lite_target.sv.\n\n"
+            "Return a minimal patch against i2c_lite_target.sv in one of: "
+            "a unified diff (```diff is fine), a --- SEARCH / --- REPLACE "
+            "block, fenced ```search / ```replace blocks, or BEGIN PATCH / "
+            "END PATCH. Do not wrap a patch in a raw VCD.\n\n"
             f"{packed_text}\n"
         )
         _write(artifacts / "04_patch_prompt.txt", patch_prompt)

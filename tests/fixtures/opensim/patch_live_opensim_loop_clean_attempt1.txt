@@ -1,0 +1,15 @@
+The address-match predicate is inverted: it currently treats a non-matching address as a match. Flip `!=` to `==`.
+
+```search
+    always_comb begin
+        expect_addr = SEED_BUG_INVERT_ADDR ? ~ADDR : ADDR;
+        addr_match  = (shreg[7:1] != expect_addr);
+    end
+```
+
+```replace
+    always_comb begin
+        expect_addr = SEED_BUG_INVERT_ADDR ? ~ADDR : ADDR;
+        addr_match  = (shreg[7:1] == expect_addr);
+    end
+```
