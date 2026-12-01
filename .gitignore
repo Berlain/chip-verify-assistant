@@ -1,6 +1,16 @@
 # Third-party corpus (clone separately)
 data/opentitan/
 
+# Private or company-internal trees (never commit)
+private/
+company-html/
+
+# Local secret files. Placeholders such as configs/mcp/qwen.env.example stay tracked.
+.env
+.env.*
+*.env
+!*.env.example
+
 # Python
 __pycache__/
 *.py[cod]
@@ -12,3 +22,31 @@ venv/
 .DS_Store
 .idea/
 .vscode/
+
+# C1 opt-in sample ingest output (do not overwrite default memory)
+data/memory/samples/c1_fixture_memory.jsonl
+
+# C2-prep sample/similar-failure fixture (do not overwrite default memory)
+data/memory/samples/c2_prep_fixture_memory.jsonl
+
+# B2 opt-in NACK conclusion fixture (do not overwrite default memory)
+data/memory/samples/nack_fixture_memory.jsonl
+
+# Opensim prototype build/out and fixture memory (do not overwrite default memory)
+sim/work/
+sim/build/
+sim/out/
+sim/tb/generated/
+*.vcd
+*.fst
+data/memory/samples/opensim_fixture_memory.jsonl
+notes/opensim-loop/
+notes/opensim-loop-clean/
+notes/opensim-loop-clean-attempt1/
+notes/opensim-loop-guards/
+
+# Live cloud-eval artifacts (never commit keys; keep prompts and logs out)
+notes/acceptance-packs/dashscope-eval/*-request.json
+notes/acceptance-packs/dashscope-eval/*-response.json
+notes/acceptance-packs/dashscope-eval/*-request-meta.json
+notes/acceptance-packs/dashscope-eval/run.log

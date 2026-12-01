@@ -1,0 +1,5 @@
+SAMPLE FIXTURE — synthetic public-format VCS compile hook (Error-[CODE] and "file.sv", line N). Not a real run. Not C2 calibration.
+Chronologic VCS compiler
+Error-[INDVAL] Illegal value
+"rtl/i2c.sv", line 42: unexpected token
+Compile failed. 1 error, 0 warnings.

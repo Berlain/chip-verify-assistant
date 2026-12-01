@@ -1,0 +1,12 @@
+``` 
+--- SEARCH
+    always_comb begin
+        expect_addr = SEED_BUG_INVERT_ADDR ? ~ADDR : ADDR;
+        addr_match  = (shreg[7:1] != expect_addr);
+    end
+--- REPLACE
+    always_comb begin
+        expect_addr = SEED_BUG_INVERT_ADDR ? ~ADDR : ADDR;
+        addr_match  = (shreg[7:1] == expect_addr);
+    end
+```

@@ -1,0 +1,6 @@
+```search
+        addr_match  = (shreg[7:1] != expect_addr);
+```
+```replace
+        addr_match  = (shreg[7:1] == expect_addr);
+```

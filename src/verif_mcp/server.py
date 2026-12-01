@@ -62,7 +62,11 @@ def _tool_schemas() -> list[dict[str, Any]]:
                 "(default 32K input: ~20K retrieved, 6K memory if the store exists, 6K "
                 "instructions reserved for the harness). Returns packed text, citations, "
                 "and token stats. Does not call a model; the harness should send the "
-                "packed context to local qwen3.8-27b."
+                "packed context to local qwen3.8-27b. When VERIF_PACK_DIR is set, the "
+                "pack text is written to wrapped workspace files and the tool result "
+                "returns stats, complete path:start-end citations, and those paths "
+                "instead of inlining retrieved_text (host tool-result limits such as "
+                "DSH spill will not drop the pack middle). Pack budgets are unchanged."
             ),
             "inputSchema": {
                 "type": "object",
@@ -75,6 +79,32 @@ def _tool_schemas() -> list[dict[str, Any]]:
                     "memory_budget": {"type": "integer"},
                     "instruction_budget": {"type": "integer"},
                     "include_text": {"type": "boolean", "default": True},
+                },
+                "required": ["query"],
+            },
+        },
+        {
+            "name": "pack_context_stepwise",
+            "description": (
+                "Run pack_context for the original query under the locked per-pack "
+                "budget, then derive follow-up queries from cited first-pack evidence "
+                "(register cross-references, novel headings, distinctive phrases) and "
+                "pack each follow-up under the same budgets. The first pack is not "
+                "stuffed and defaults are not raised. Returns a trail of step queries "
+                "and citations. Does not call a model."
+            ),
+            "inputSchema": {
+                "type": "object",
+                "properties": {
+                    "query": {"type": "string"},
+                    "input_budget": {"type": "integer", "default": 32000},
+                    "k": {"type": "integer", "default": 128, "minimum": 1},
+                    "include_memory": {"type": "boolean", "default": True},
+                    "retrieved_budget": {"type": "integer"},
+                    "memory_budget": {"type": "integer"},
+                    "instruction_budget": {"type": "integer"},
+                    "include_text": {"type": "boolean", "default": True},
+                    "max_followups": {"type": "integer", "default": 8, "minimum": 0},
                 },
                 "required": ["query"],
             },
@@ -140,6 +170,53 @@ def _tool_schemas() -> list[dict[str, Any]]:
                     "sample": {"type": "boolean", "default": False},
                 },
                 "required": ["memory_type"],
+            },
+        },
+        {
+            "name": "memory_ingest_log",
+            "description": (
+                "Parse a VCS compile log, VCS simulation log, or Verdi-exported "
+                "text failure note and write one or more tool_result memory items "
+                "with path+line citations. Raw waveforms (FSDB/VPD/VCD/etc.) are "
+                "rejected. log_kind defaults to auto-detect. Sample logs are "
+                "tagged so they are not treated as confirmed failures."
+            ),
+            "inputSchema": {
+                "type": "object",
+                "properties": {
+                    "from_file": {"type": "string"},
+                    "log_kind": {
+                        "type": "string",
+                        "enum": ["auto", "vcs_compile", "vcs_sim", "verdi_text"],
+                        "default": "auto",
+                    },
+                    "sample": {"type": "boolean", "default": False},
+                },
+                "required": ["from_file"],
+            },
+        },
+        {
+            "name": "memory_search_similar",
+            "description": (
+                "Recall similar past failures from verification memory by class/"
+                "fingerprint, not only lexical overlap. Accepts a query and/or a "
+                "text log path (from_file). C2 preparation on sample or public-"
+                "format logs; not a substitute for calibrating on desensitized "
+                "real company logs. Raw waveforms are rejected. Hits keep path:line "
+                "citations."
+            ),
+            "inputSchema": {
+                "type": "object",
+                "properties": {
+                    "query": {"type": "string"},
+                    "from_file": {"type": "string"},
+                    "log_kind": {
+                        "type": "string",
+                        "enum": ["auto", "vcs_compile", "vcs_sim", "verdi_text"],
+                        "default": "auto",
+                    },
+                    "k": {"type": "integer", "default": 8, "minimum": 1},
+                },
             },
         },
     ]
@@ -214,6 +291,17 @@ def bind_tools(svc: VerifTools) -> dict[str, ToolHandler]:
             instruction_budget=args.get("instruction_budget"),
             include_text=bool(args.get("include_text", True)),
         ),
+        "pack_context_stepwise": lambda args: svc.pack_context_stepwise(
+            query=args.get("query", ""),
+            input_budget=int(args["input_budget"]) if "input_budget" in args else DEFAULT_INPUT_BUDGET,
+            k=int(args["k"]) if "k" in args else 128,
+            include_memory=bool(args.get("include_memory", True)),
+            retrieved_budget=args.get("retrieved_budget"),
+            memory_budget=args.get("memory_budget"),
+            instruction_budget=args.get("instruction_budget"),
+            include_text=bool(args.get("include_text", True)),
+            max_followups=int(args["max_followups"]) if "max_followups" in args else 8,
+        ),
         "memory_search": lambda args: svc.memory_search(
             query=args.get("query", ""),
             k=int(args["k"]) if "k" in args else 8,
@@ -231,6 +319,17 @@ def bind_tools(svc: VerifTools) -> dict[str, ToolHandler]:
             from_file=args.get("from_file", "") or "",
             item_id=args.get("item_id", "") or "",
             sample=bool(args.get("sample", False)),
+        ),
+        "memory_ingest_log": lambda args: svc.memory_ingest_log(
+            from_file=args.get("from_file", "") or "",
+            log_kind=args.get("log_kind", "auto") or "auto",
+            sample=bool(args.get("sample", False)),
+        ),
+        "memory_search_similar": lambda args: svc.memory_search_similar(
+            query=args.get("query", "") or "",
+            from_file=args.get("from_file", "") or "",
+            log_kind=args.get("log_kind", "auto") or "auto",
+            k=int(args["k"]) if "k" in args else 8,
         ),
     }
 

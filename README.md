@@ -23,6 +23,8 @@ PYTHONPATH=src python3 -m ingest.cli data/opentitan/hw/ip/i2c \
 
 验收语料使用 [OpenTitan](https://github.com/lowRISC/opentitan) 的 I2C IP（文档、RTL、DV 在一起）。请自行克隆到 `data/opentitan/`，该目录不会进入本仓库。
 
+本地 HTML / HTM 规格目录的编码探测、目录页处理和行号约定见 [docs/html-ingest.md](docs/html-ingest.md)。仓库合成样例在 `data/samples/html/`；导入时请写到单独的索引文件，不要覆盖 `data/index/i2c_chunks.jsonl`。
+
 ## 按预算打包检索
 
 默认输入预算 32K tokens，按约 20K 检索材料 / 6K 验证记忆 / 6K 系统与任务说明划分。`--budget 64000` 会按同一比例放大三个桶（也可用 `--retrieved-budget` 等单独覆盖）。另有 8K 留给模型输出，打包器不会占用。不会去填满模型官方的 256K 窗口。
@@ -35,7 +37,7 @@ PYTHONPATH=src python3 -m ingest.cli \
   --budget 32000
 ```
 
-若 `data/memory/verif_memory.jsonl` 存在，打包时会自动把相关记忆填进 6K 记忆桶；也可用 `--memory PATH` 指定，或 `--no-memory` 跳过。`--k` 在打包模式下表示检索候选条数（默认 128）。`--pack-out packed.json` 可写出带全文的打包结果。
+若 `data/memory/verif_memory.jsonl` 存在，打包时会自动把相关记忆填进 6K 记忆桶；也可用 `--memory PATH` 指定，或 `--no-memory` 跳过。`--k` 在打包模式下表示检索候选条数（默认 128）。`--pack-out packed.json` 可写出带全文的打包结果。一次 20K 包因词面匹配弱而漏掉相关切片时，可加 `--stepwise`：首包保持不变，从已有引用推导跟进查询，再按同样的每包预算取证。说明见 [docs/pack-recall.md](docs/pack-recall.md)。
 
 ## 验证记忆
 
@@ -66,6 +68,16 @@ PYTHONPATH=src python3 -m ingest.cli --memory-write \
   --tags "vcs,sim"
 ```
 
+解析 VCS 编译/仿真日志或 Verdi 导出的失败文本，并写入带引用的 `tool_result`（推荐走这条，以便下次打包能召回）：
+
+```bash
+PYTHONPATH=src python3 -m ingest.cli --memory-ingest-log \
+  --from-file data/memory/samples/sim/i2c_target_stretch_timeout.log \
+  --memory data/memory/samples/c1_fixture_memory.jsonl
+```
+
+完整命令、打包召回验证和格式假设见 [docs/log-ingest.md](docs/log-ingest.md)。
+
 检索、列出，以及写入带标注的 OpenTitan I2C 示例条目：
 
 ```bash
@@ -88,7 +100,7 @@ cd /path/to/verif-assistant
 
 Claude Code 可直接使用仓库根目录的 `.mcp.json`。若工作目录不是本仓库，请把 `args` 换成 `scripts/verif-mcp` 的绝对路径。Claude Desktop 示例见 `configs/mcp/claude_desktop_config.snippet.json`。
 
-DeepSeek Harness 的注册方式因版本而异：可以把同一份 `mcpServers` JSON（`configs/mcp/deepseek-harness.mcp.json`）导入 MCP 连接器或放到 `.dsh/mcp.json`；也可以按官方 `@deepseek-ai/dsh-mcp-client` 插件行写入 `cordis.patch.yml`（示例 `configs/mcp/deepseek-harness.cordis.patch.yml`）。请以本机 DSH 文档为准。
+DeepSeek Harness 不要直接注册 `scripts/verif-mcp`：当前 DSH 客户端使用换行分隔的 JSON，而该服务仍是 Content-Length。请改用 `scripts/dsh-mcp-ndjson-bridge.py`。安装、注册和一次 `pack_context` 实呼见 [docs/dsh-deploy.md](docs/dsh-deploy.md)；样例是 `configs/mcp/deepseek-harness.mcp.json` 与 `configs/mcp/deepseek-harness.cordis.patch.yml`。Claude Code 和根目录 `.mcp.json` 仍直接调用 `scripts/verif-mcp`。
 
 Harness 侧的模型地址应指向本地 Qwen，例如：
 
@@ -97,7 +109,7 @@ export QWEN_BASE_URL=http://127.0.0.1:8000/v1
 export QWEN_MODEL=qwen3.8-27b
 ```
 
-更完整的说明、工具列表和注意事项见 [docs/mcp.md](docs/mcp.md)。
+更完整的说明、工具列表和注意事项见 [docs/mcp.md](docs/mcp.md)。调用 `pack_context` 并组装送给模型的消息，见 [.agents/skills/verif-assistant/SKILL.md](.agents/skills/verif-assistant/SKILL.md)。
 
 本地冒烟测试（不启动 Claude Code / DeepSeek，也不调用模型）：
 
@@ -105,6 +117,16 @@ export QWEN_MODEL=qwen3.8-27b
 cd /path/to/verif-assistant
 PYTHONPATH=src python3 -m verif_mcp.smoke
 ```
+
+## 离线部署与验收
+
+公司离线环境的部署步骤、网络隔离要求和分层验收标准见 [docs/offline-deploy.md](docs/offline-deploy.md)。一期核心仍须在本地 qwen3.8-27b 上重跑 OpenTitan I2C 三题；联网评测不能代替离线验收。
+
+后续开发计划（当前状态，以及线 A、C2 现场校准和 B4）见 [docs/dev-plan.md](docs/dev-plan.md)。C2 在研发网现场做，真实日志正文不带出内网。B1/B2 的打包前后对比、三题重跑命令和 NACK 记忆写入见 [docs/pack-recall.md](docs/pack-recall.md)。HTML 规格导入说明见 [docs/html-ingest.md](docs/html-ingest.md)。
+
+## 开源仿真原型
+
+开源仿真原型（Verilator、合成 I2C-like 小 DUT 上的自动 TB / 回归 / 播种修 bug / 波形文本）见 [docs/opensim.md](docs/opensim.md)。闭环命令：`PYTHONPATH=src python3 -m opensim.cli closed-loop`（云端 `qwen3.8-27b` 替身小模型，Verilator 替身调试器；不是离线本地 Qwen 验收，也不是 VCS/Verdi 兼容证明）。这不是 VCS/Verdi、线 A 或 C2 的替代，也不能作为公司侧自动 TB/回归/修 bug/波形在 A 与 C 打通前立项的理由。
 
 ## 一期验收（OpenTitan I2C）
 

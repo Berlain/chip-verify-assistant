@@ -122,7 +122,7 @@ def run() -> int:
 
             listed = _rpc(proc, "tools/list", {}, req_id=2)
             names = [t["name"] for t in (listed.get("result") or {}).get("tools") or []]
-            expected = {"search_chunks", "pack_context", "memory_search", "memory_write", "memory_list", "get_budget"}
+            expected = {"search_chunks", "pack_context", "pack_context_stepwise", "memory_search", "memory_write", "memory_list", "memory_ingest_log", "get_budget"}
             missing = expected - set(names)
             if missing:
                 raise SmokeError(f"tools/list missing {missing}; got {names}")
@@ -216,6 +216,48 @@ def run() -> int:
             if "waveform" not in lowered and "fsdb" not in lowered:
                 raise SmokeError(f"fsdb rejection message unexpected: {raw}")
             print(f"memory_write .fsdb rejected: {raw}")
+
+            _, err, raw = _call_tool(
+                proc,
+                "memory_ingest_log",
+                {"from_file": str(tmp / "waves" / "dump.fsdb")},
+                7,
+            )
+            if not err:
+                raise SmokeError("memory_ingest_log of a .fsdb path should have been rejected")
+            lowered = raw.lower()
+            if "waveform" not in lowered and "fsdb" not in lowered:
+                raise SmokeError(f"memory_ingest_log fsdb rejection unexpected: {raw}")
+            print(f"memory_ingest_log .fsdb rejected: {raw}")
+
+            sim_log = root / "data" / "memory" / "samples" / "sim" / "i2c_target_stretch_timeout.log"
+            ingested, err, raw = _call_tool(
+                proc,
+                "memory_ingest_log",
+                {"from_file": str(sim_log), "log_kind": "auto"},
+                8,
+            )
+            if err:
+                raise SmokeError(f"memory_ingest_log (sim sample) failed: {raw}")
+            cites = ingested.get("citations") or []
+            _check_citations(cites, "memory_ingest_log")
+            print(f"memory_ingest_log ok: {[c.get('citation') for c in cites]}")
+
+            packed_fail, err, raw = _call_tool(
+                proc,
+                "pack_context",
+                {"query": "i2c_target_stretch_timeout", "input_budget": 32000, "include_memory": True},
+                9,
+            )
+            if err:
+                raise SmokeError(f"pack_context after log ingest failed: {raw}")
+            mem_cites = packed_fail.get("memory_citations") or []
+            _check_citations(mem_cites, "pack_context after log ingest")
+            if not any("i2c_target_stretch_timeout.log" in (c.get("path") or "") for c in mem_cites):
+                raise SmokeError(f"pack memory bucket did not recall ingested sim log: {mem_cites}")
+            print("pack_context recalled ingested sim log:")
+            for item in mem_cites:
+                print(f"    - {item.get('memory_type', ''):<14}  {item['citation']}")
 
             print("\nSMOKE TEST PASSED")
             return 0

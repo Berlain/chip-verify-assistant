@@ -3,8 +3,17 @@
 # .dsh/cordis.patch.yml, then restart the harness. Confirm against your
 # installed dsh-mcp-client schema (stdio fields are command / args / env / cwd).
 #
-# The *model* endpoint is configured separately on the harness — see docs/mcp.md.
-# Point it at local qwen3.8-27b (QWEN_BASE_URL / QWEN_MODEL), not a cloud API.
+# Pin @deepseek-ai/dsh-mcp-client to the same version as `dsh --version`.
+#
+# DSH 0.2.2-rc.5 (bundled @modelcontextprotocol/client 2.2.0) speaks
+# newline-delimited JSON on stdio. This project's verif-mcp still speaks
+# Content-Length, so register scripts/dsh-mcp-ndjson-bridge.py rather than
+# scripts/verif-mcp directly. Direct registration times out on initialize.
+# If a later DSH client speaks Content-Length, point command/args at
+# scripts/verif-mcp and drop the bridge.
+#
+# The *model* endpoint is configured separately on the harness — see
+# docs/dsh-deploy.md. Point it at local qwen3.8-27b, not a cloud API.
 
 - insert:
     - id: mcp-verif-assistant
@@ -12,9 +21,12 @@
       config:
         serverName: verif-assistant
         transport: stdio
-        command: bash
+        command: python3
         args:
-          - /ABSOLUTE/PATH/TO/verif-assistant/scripts/verif-mcp
+          - /ABSOLUTE/PATH/TO/verif-assistant/scripts/dsh-mcp-ndjson-bridge.py
         cwd: /ABSOLUTE/PATH/TO/verif-assistant
         env:
           VERIF_ROOT: /ABSOLUTE/PATH/TO/verif-assistant
+        failOnStartupError: true
+        startupTimeoutMs: 30000
+        toolCallTimeoutMs: 180000

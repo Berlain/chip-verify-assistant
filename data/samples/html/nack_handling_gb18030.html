@@ -1,0 +1,12 @@
+<!DOCTYPE html>
+<html>
+<head>
+  <meta http-equiv="Content-Type" content="text/html; charset=gb2312">
+  <title>控制器 NACK 处理 — 样例</title>
+</head>
+<body>
+  <h1>控制器 NACK 处理</h1>
+  <p>若控制器发出一个字节且第 9 位是来自目标的 NACK，通常断言 controller_halt。这不是乱码检测句：软件随后应清除 CONTROLLER_EVENTS.NACK，并决定是重试还是中止事务。</p>
+  <p>该条款与 clock stretch timeout 不是同一类失败。</p>
+</body>
+</html>

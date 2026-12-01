@@ -1,0 +1,29 @@
+﻿<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <title>I2C Target Module — Sample Fixture</title>
+</head>
+<body>
+  <article>
+    <h1>I2C Target Module</h1>
+    <h2>Functional Description</h2>
+    <h3>Clock Stretching</h3>
+    <p>A target pauses a transaction by holding SCL low. This design stretches the clock in three documented cases: after the address is received, during a write (N)ACK, and after a controller-transmitter ACK on a read.</p>
+    <p>Software is notified via acq_stretch or tx_stretch status bits.</p>
+    <h3 id="ack">ACK Control Mode</h3>
+    <p>When ACK Control Mode is enabled, the target can delay the ACK decision until software writes the response.</p>
+    <h2 id="timeout">Timeout Controls</h2>
+    <p>TIMEOUT_CTRL enables a stretch-timeout watchdog. VAL is the threshold in cycles.</p>
+    <table>
+      <thead>
+        <tr><th>Field</th><th>Description</th></tr>
+      </thead>
+      <tbody>
+        <tr><td>EN</td><td>Enable the stretch timeout watchdog.</td></tr>
+        <tr><td>VAL</td><td>Timeout threshold in clock cycles.</td></tr>
+      </tbody>
+    </table>
+  </article>
+</body>
+</html>

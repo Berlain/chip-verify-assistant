@@ -2,8 +2,8 @@
   "mcpServers": {
     "verif-assistant": {
       "type": "stdio",
-      "command": "bash",
-      "args": ["/ABSOLUTE/PATH/TO/verif-assistant/scripts/verif-mcp"],
+      "command": "python3",
+      "args": ["/ABSOLUTE/PATH/TO/verif-assistant/scripts/dsh-mcp-ndjson-bridge.py"],
       "env": {
         "VERIF_ROOT": "/ABSOLUTE/PATH/TO/verif-assistant"
       }

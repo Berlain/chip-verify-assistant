@@ -5,6 +5,7 @@ from __future__ import annotations
 from pathlib import Path
 from typing import Any
 
+from ingest.logs import LOG_KINDS, classify_parsed_log, ingest_log, parse_log, search_similar_failures
 from ingest.memory import MEMORY_TYPES, MemoryStore
 from ingest.pack import (
     DEFAULT_CANDIDATE_K,
@@ -14,8 +15,10 @@ from ingest.pack import (
     pack_context,
     resolve_budgets,
 )
+from ingest.stepwise import DEFAULT_MAX_FOLLOWUPS, pack_context_stepwise
 from ingest.store import ChunkStore
 
+from .pack_export import export_pack
 from .paths import index_path, memory_path, project_root
 
 
@@ -182,8 +185,72 @@ class VerifTools:
             "memory_attached": mem_store is not None,
         }
         if include_text:
-            out["retrieved_text"] = result.text
-            out["memory_text"] = result.memory_text
+            exported = export_pack(
+                query=result.query,
+                retrieved_text=result.text or "",
+                memory_text=result.memory_text or "",
+                retrieved_citations=out["retrieved_citations"],
+                memory_citations=out["memory_citations"],
+            )
+            if exported is None:
+                out["retrieved_text"] = result.text
+                out["memory_text"] = result.memory_text
+            else:
+                out.update(exported)
+        return out
+
+    def pack_context_stepwise(
+        self,
+        query: str,
+        input_budget: int = DEFAULT_INPUT_BUDGET,
+        k: int = DEFAULT_CANDIDATE_K,
+        include_memory: bool = True,
+        retrieved_budget: int | None = None,
+        memory_budget: int | None = None,
+        instruction_budget: int | None = None,
+        include_text: bool = True,
+        max_followups: int = DEFAULT_MAX_FOLLOWUPS,
+    ) -> dict[str, Any]:
+        if not (query or "").strip():
+            raise ValueError("query is required")
+        mem_store = None
+        if include_memory and self.memory.is_file():
+            mem_store = self._memory_store()
+        result = pack_context_stepwise(
+            self._chunk_store(),
+            query=query,
+            input_budget=int(input_budget) if input_budget is not None else DEFAULT_INPUT_BUDGET,
+            retrieved_budget=retrieved_budget,
+            memory_budget=memory_budget,
+            instruction_budget=instruction_budget,
+            candidate_k=int(k) if k is not None else DEFAULT_CANDIDATE_K,
+            memory_store=mem_store,
+            max_followups=int(max_followups) if max_followups is not None else DEFAULT_MAX_FOLLOWUPS,
+        )
+        out = result.summary()
+        out["memory_attached"] = mem_store is not None
+        trail = []
+        for step in result.steps:
+            row = step.summary()
+            row["retrieved_citations"] = [_cite_chunk(item) for item in step.packed.items]
+            row["new_retrieved_citations"] = [_cite_chunk(item) for item in step.new_items]
+            row["memory_citations"] = [_cite_memory(item) for item in step.packed.memory_items]
+            row["new_memory_citations"] = [_cite_memory(item) for item in step.new_memory_items]
+            if include_text:
+                exported = export_pack(
+                    query=step.packed.query if getattr(step, "packed", None) else query,
+                    retrieved_text=step.packed.text or "",
+                    memory_text=step.packed.memory_text or "",
+                    retrieved_citations=row["retrieved_citations"],
+                    memory_citations=row["memory_citations"],
+                )
+                if exported is None:
+                    row["retrieved_text"] = step.packed.text
+                    row["memory_text"] = step.packed.memory_text
+                else:
+                    row.update(exported)
+            trail.append(row)
+        out["trail"] = trail
         return out
 
     def memory_search(self, query: str, k: int = 8) -> dict[str, Any]:
@@ -270,3 +337,69 @@ class VerifTools:
         rec = item.to_record()
         rec["store"] = str(self.memory)
         return rec
+
+    def memory_ingest_log(
+        self,
+        from_file: str,
+        log_kind: str = "auto",
+        sample: bool = False,
+    ) -> dict[str, Any]:
+        if not (from_file or "").strip():
+            raise ValueError("memory_ingest_log requires from_file")
+        kind = (log_kind or "auto").strip().lower()
+        if kind not in LOG_KINDS:
+            raise ValueError(f"log_kind must be one of {LOG_KINDS}")
+        store = self._memory_store()
+        items = ingest_log(store, from_file, kind=kind, sample=bool(sample))
+        return {
+            "store": str(self.memory),
+            "log_kind": kind,
+            "sample": any(bool((it.extras or {}).get("sample")) for it in items),
+            "items": [it.to_record() for it in items],
+            "citations": [_cite_memory(it) for it in items],
+        }
+
+    def memory_search_similar(
+        self,
+        query: str = "",
+        from_file: str = "",
+        log_kind: str = "auto",
+        k: int = 8,
+    ) -> dict[str, Any]:
+        if not (query or "").strip() and not (from_file or "").strip():
+            raise ValueError("memory_search_similar requires query and/or from_file")
+        kind = (log_kind or "auto").strip().lower()
+        if kind not in LOG_KINDS:
+            raise ValueError(f"log_kind must be one of {LOG_KINDS}")
+        store = self._memory_store()
+        parsed = parse_log(from_file, kind=kind) if from_file else None
+        probe = classify_parsed_log(parsed) if parsed is not None else None
+        hits = search_similar_failures(
+            store,
+            query=query,
+            path=from_file or None,
+            kind=kind,
+            parsed=parsed,
+            k=int(k) if k is not None else 8,
+        )
+        return {
+            "query": query,
+            "from_file": from_file,
+            "k": k,
+            "store": str(self.memory),
+            "stats": store.stats(),
+            "probe": probe.to_record() if probe is not None else None,
+            "note": (
+                "C2 preparation on sample or public-format logs. "
+                "This is not C2 calibration and does not replace desensitized real logs."
+            ),
+            "hits": [
+                {
+                    **_cite_memory(item, score),
+                    "sample": bool((item.extras or {}).get("sample")),
+                    "failure_class": (item.extras or {}).get("failure_class"),
+                    "fingerprint": (item.extras or {}).get("failure_fingerprint"),
+                }
+                for score, item in hits
+            ],
+        }

@@ -34,7 +34,10 @@ No Python MCP SDK is required (stdlib only). There is nothing to `pip install` f
 
 - `search_chunks` — lexical search over the cited chunk index
 - `pack_context` — retrieve + pack to the locked budget; attaches memory when the store file exists
+- `pack_context_stepwise` — first pack as above, then follow-up packs derived from cited first-pack evidence (same per-pack budgets; does not raise defaults or stuff the first pack)
 - `memory_search` / `memory_write` / `memory_list` — verification memory (waveforms such as FSDB/VPD/VCD are rejected)
+- `memory_ingest_log` — parse a VCS compile/sim log or Verdi-exported failure text into cited `tool_result` items
+- `memory_search_similar` — recall similar past failures by class/fingerprint (C2 preparation on sample logs; real-log C2 is an on-site calibration in the research network, see [offline-deploy.md](offline-deploy.md) section 4.3, and log bodies must not leave the intranet)
 - `get_budget` — show the 32K / 64K bucket split and the 8K output reserve
 
 Locked budget: default 32K input (~20K retrieved, 6K memory, 6K instructions), cap 64K, 8K reserved for model output, citations on every packed item. Do not fill a 256K window.
@@ -55,15 +58,16 @@ This server does not need an Anthropic API key. Configure Claude Code / the comp
 
 ## DeepSeek Harness
 
-DeepSeek Harness has used more than one MCP registration shape. The server is a standard stdio MCP process, so any of the following should work; confirm against the DSH version you actually run. This project was not used to sign in to or launch DSH.
+DeepSeek Harness 0.2.2-rc.5 bundles `@modelcontextprotocol/client` 2.2.0, which writes newline-delimited JSON on stdio. `scripts/verif-mcp` still speaks Content-Length framing, so pointing DSH at that script directly makes `initialize` time out. Register `scripts/dsh-mcp-ndjson-bridge.py` instead. The bridge translates the two framings and does not change the server. Claude Code and the repo-root `.mcp.json` keep calling `scripts/verif-mcp` directly.
 
-**1. Ecosystem `mcp.json` (preferred when your DSH build can import JSON or read `.mcp.json` / `.dsh/mcp.json`).** Same keys as Claude Code: `mcpServers.<name>.type/command/args/env`. A filled-in example is `configs/mcp/deepseek-harness.mcp.json`. Some builds also accept this file via the MCP connector “import JSON” flow (`type: stdio`, `command`, `args`, optional `env`).
+Full install, registration, and the live `pack_context` call are in [dsh-deploy.md](dsh-deploy.md). How to call `pack_context` and assemble the model messages is in [.agents/skills/verif-assistant/SKILL.md](../.agents/skills/verif-assistant/SKILL.md) (Claude Code reads it through `.claude/skills`). Example configs, with `/ABSOLUTE/PATH/TO/verif-assistant` placeholders only:
 
-**2. Official plugin row (`@deepseek-ai/dsh-mcp-client`).** Older / official docs (and [discussion #2815](https://github.com/deepseek-ai/deepseek-harness/discussions/2815)) register one server per plugin insert in `~/.dsh/cordis.patch.yml` or `.dsh/cordis.patch.yml`. Stdio fields are `transport: stdio`, `command`, `args`, `env`, and `cwd`. See `configs/mcp/deepseek-harness.cordis.patch.yml`. Pin the plugin package to your `dsh --version`. Tool names typically look like `mcp__verif-assistant__pack_context`.
+- `configs/mcp/deepseek-harness.mcp.json`
+- `configs/mcp/deepseek-harness.cordis.patch.yml` (pin `@deepseek-ai/dsh-mcp-client` to `dsh --version`)
 
-If a local DSH tree uses a different schema, keep `command` / `args` / `cwd` / `env` pointing at `scripts/verif-mcp` and adapt the wrapper keys only.
+If a later DSH client speaks Content-Length, point those examples back at `scripts/verif-mcp` and skip the bridge. Tool names typically look like `mcp__verif-assistant__pack_context`.
 
-The DeepSeek *model* must also be replaced, in the company offline environment, with local qwen3.8-27b. Do not let the harness call `api.deepseek.com`. See below.
+The DeepSeek *model* must also be replaced, in the company offline environment, with local qwen3.8-27b. Do not let the harness call `api.deepseek.com`. A short install reminder is in [offline-deploy.md](offline-deploy.md) section 3.3; a networked wiring test does not replace that offline smoke. See below.
 
 ## Local Qwen endpoint (harness-side)
 
@@ -85,4 +89,4 @@ cd /path/to/verif-assistant
 PYTHONPATH=src python3 -m verif_mcp.smoke
 ```
 
-This spawns the stdio server, calls `initialize`, `tools/list`, `search_chunks`, `pack_context` (`target clock stretching`), `memory_write` (a tiny conclusion), and a rejected `.fsdb` write. It uses a temporary copy of the memory store and does not call a model.
+This spawns the stdio server and calls `initialize`, `tools/list`, `search_chunks`, `pack_context` (`target clock stretching`), `memory_write` (a tiny conclusion), a rejected `.fsdb` `memory_write`, a rejected `.fsdb` `memory_ingest_log`, one sample-log `memory_ingest_log`, and a second `pack_context` (`i2c_target_stretch_timeout`) that must recall that log. `tools/list` must include `pack_context_stepwise` and `memory_ingest_log`; the smoke test does not call `pack_context_stepwise`, `memory_search_similar`, or `get_budget`. It uses a temporary copy of the memory store and does not call a model.

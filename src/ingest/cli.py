@@ -5,15 +5,19 @@ import json
 from pathlib import Path
 
 from .docs import chunk_html, chunk_markdown
+from .logs import LOG_KINDS, classify_parsed_log, ingest_log, parse_log, search_similar_failures
 from .memory import (
     DEFAULT_MEMORY_K,
     DEFAULT_MEMORY_PATH,
     MEMORY_TYPES,
     MemoryStore,
     reject_waveform,
+    seed_nack_memory,
     seed_sample_memory,
 )
+from .testplan import chunk_testplan
 from .pack import DEFAULT_CANDIDATE_K, DEFAULT_INPUT_BUDGET, MAX_INPUT_BUDGET, pack_context
+from .stepwise import DEFAULT_MAX_FOLLOWUPS, pack_context_stepwise
 from .store import ChunkStore
 from .systemverilog import chunk_systemverilog
 
@@ -31,6 +35,8 @@ def classify(path: Path) -> tuple[str, str] | None:
             return "testbench", "sv"
         return "rtl", "sv"
     if suffix in {".hjson", ".json"} and "data" in parts:
+        if "testplan" in path.name.lower():
+            return "spec", "testplan"
         return "spec", "md-as-text"
     return None
 
@@ -55,6 +61,8 @@ def ingest_tree(root: Path, rel_base: str | None = None) -> ChunkStore:
                 chunks = chunk_markdown(path, rel, source_type)
         elif kind == "md-as-text":
             chunks = chunk_markdown(path, rel, source_type)
+        elif kind == "testplan":
+            chunks = chunk_testplan(path, rel, source_type)
         else:
             chunks = chunk_systemverilog(path, rel, source_type)
         store.add(chunks)
@@ -100,6 +108,35 @@ def _print_pack(result, pack_out: Path | None) -> None:
             _print_dropped("dropped memory (over budget)", mem_over, id_attr="item_id")
         if mem_other:
             _print_dropped("dropped memory (other)", mem_other, id_attr="item_id")
+    if pack_out is not None:
+        pack_out.parent.mkdir(parents=True, exist_ok=True)
+        pack_out.write_text(json.dumps(result.to_record(), ensure_ascii=False, indent=2), encoding="utf-8")
+        print(f"\nwrote {pack_out}")
+
+
+def _print_stepwise(result, pack_out: Path | None) -> None:
+    stats = result.summary()
+    # Full packed text stays in --pack-out; stdout prints the trail and new citations.
+    print(json.dumps({k: v for k, v in stats.items() if k != "trail"}, ensure_ascii=False, indent=2))
+    for step in result.steps:
+        print(f"\n== step {step.step}: {step.query}")
+        print(f"   reason: {step.reason}")
+        print(
+            f"   retrieved {step.packed.packed_tokens}/{step.packed.retrieved_budget} "
+            f"unused={step.packed.unused_retrieved_tokens} "
+            f"items={len(step.packed.items)} new={len(step.new_items)}"
+        )
+        label = "packed items:" if step.step == 1 else "new items (deduplicated against earlier steps):"
+        print(f"   {label}")
+        rows = step.packed.items if step.step == 1 else step.new_items
+        if not rows:
+            print("     (none)")
+        for i, item in enumerate(rows, start=1):
+            print(f"     {i:3}. tokens={item.tokens:<5}  {item.source_type:<10}  {item.citation}")
+        if step.new_memory_items:
+            print("   new memory items:")
+            for i, item in enumerate(step.new_memory_items, start=1):
+                print(f"     {i:3}. tokens={item.tokens:<5}  {item.memory_type:<14}  {item.citation}")
     if pack_out is not None:
         pack_out.parent.mkdir(parents=True, exist_ok=True)
         pack_out.write_text(json.dumps(result.to_record(), ensure_ascii=False, indent=2), encoding="utf-8")
@@ -198,6 +235,94 @@ def _cmd_memory_seed(args) -> None:
         print(f"- {item.memory_type:<14}  {item.citation()}")
 
 
+def _cmd_memory_seed_nack(args) -> None:
+    store = MemoryStore.load(_memory_path(args))
+    items = seed_nack_memory(store)
+    print(json.dumps(store.stats(), ensure_ascii=False, indent=2))
+    print(f"\nupserted {len(items)} NACK conclusion item(s) into {store.path}")
+    for item in items:
+        print(f"- {item.memory_type:<14}  {item.citation()}")
+
+
+def _cmd_memory_ingest_log(args) -> None:
+    if not args.from_file:
+        raise SystemExit("--memory-ingest-log requires --from-file")
+    try:
+        store = MemoryStore.load(_memory_path(args))
+        items = ingest_log(
+            store,
+            args.from_file,
+            kind=args.log_kind,
+            sample=bool(args.sample),
+        )
+    except ValueError as exc:
+        raise SystemExit(str(exc)) from exc
+    payload = {
+        "store": str(store.path),
+        "items": [item.to_record() for item in items],
+    }
+    print(json.dumps(payload, ensure_ascii=False, indent=2))
+    print(f"wrote {len(items)} tool_result item(s) to {store.path}")
+    for item in items:
+        sample = "  [sample]" if item.extras.get("sample") else ""
+        print(f"- {item.memory_type:<14}  {item.citation()}{sample}")
+
+
+def _cmd_memory_similar(args) -> None:
+    if not args.from_file and not args.query:
+        raise SystemExit("--memory-similar requires --from-file and/or --query")
+    try:
+        if args.from_file:
+            reject_waveform(args.from_file)
+        store = MemoryStore.load(_memory_path(args))
+        parsed = parse_log(args.from_file, kind=args.log_kind) if args.from_file else None
+        probe = classify_parsed_log(parsed) if parsed is not None else None
+        hits = search_similar_failures(
+            store,
+            query=args.query,
+            path=args.from_file,
+            kind=args.log_kind,
+            parsed=parsed,
+            k=args.k if args.k is not None else 8,
+        )
+    except ValueError as exc:
+        raise SystemExit(str(exc)) from exc
+    payload = {
+        "store": str(store.path),
+        "query": args.query,
+        "from_file": str(args.from_file) if args.from_file else "",
+        "probe": probe.to_record() if probe is not None else None,
+        "note": (
+            "C2 preparation on sample or public-format logs. "
+            "This is not C2 calibration and does not replace desensitized real logs."
+        ),
+        "hits": [
+            {
+                "score": round(float(score), 4),
+                "citation": item.citation(),
+                "path": item.path,
+                "start_line": item.start_line,
+                "end_line": item.end_line,
+                "item_id": item.item_id,
+                "memory_type": item.memory_type,
+                "title": item.title,
+                "sample": bool((item.extras or {}).get("sample")),
+                "failure_class": (item.extras or {}).get("failure_class"),
+                "fingerprint": (item.extras or {}).get("failure_fingerprint"),
+            }
+            for score, item in hits
+        ],
+    }
+    print(json.dumps(payload, ensure_ascii=False, indent=2))
+    if not hits:
+        print("  (no similar failures)")
+        return
+    print(f"similar failures: {len(hits)}")
+    for score, item in hits:
+        sample = "  [sample]" if (item.extras or {}).get("sample") else ""
+        print(f"- {score:.2f}  {item.memory_type:<14} tokens={item.tokens:<4}  {item.citation()}{sample}")
+
+
 def _resolve_pack_memory(args) -> MemoryStore | None:
     if args.no_memory:
         return None
@@ -253,6 +378,14 @@ def main() -> None:
         action="store_true",
         help="Write labeled OpenTitan I2C sample fixtures into the memory store",
     )
+    parser.add_argument(
+        "--memory-seed-nack",
+        action="store_true",
+        help=(
+            "Upsert the cited Controller NACK handling conclusion "
+            "(ToO doc/theory_of_operation.md:88-110); does not replace the store"
+        ),
+    )
     parser.add_argument("--memory-type", choices=MEMORY_TYPES, default=None, help="Memory item type for write/list")
     parser.add_argument("--title", type=str, default="", help="Memory item title")
     parser.add_argument("--text", type=str, default="", help="Memory item text (or use --from-file)")
@@ -264,13 +397,62 @@ def main() -> None:
     parser.add_argument("--symbols", type=str, default="", help="Comma-separated symbol names")
     parser.add_argument("--item-id", type=str, default="", help="Optional stable memory id (default: hash of type/path/lines/title)")
     parser.add_argument("--sample", action="store_true", help="Mark a written memory item as a sample fixture")
+    parser.add_argument(
+        "--memory-similar",
+        action="store_true",
+        help=(
+            "Recall similar past failures by class/fingerprint from a log and/or --query "
+            "(C2 preparation on sample logs; not a substitute for real-log C2 calibration)"
+        ),
+    )
+    parser.add_argument(
+        "--memory-ingest-log",
+        action="store_true",
+        help=(
+            "Parse a VCS compile/sim log or Verdi-exported failure text and write one or more "
+            "tool_result items with path:line citations (rejects raw waveforms)"
+        ),
+    )
+    parser.add_argument(
+        "--log-kind",
+        choices=LOG_KINDS,
+        default="auto",
+        help="Log format for --memory-ingest-log (default: auto-detect vcs_compile, vcs_sim, or verdi_text)",
+    )
+    parser.add_argument(
+        "--stepwise",
+        action="store_true",
+        help=(
+            "After the first pack, derive follow-up queries from cited first-pack "
+            "evidence and pack each under the same per-pack budgets (does not raise "
+            "the 20K/32K defaults or stuff the first pack)"
+        ),
+    )
+    parser.add_argument(
+        "--max-followups",
+        type=int,
+        default=DEFAULT_MAX_FOLLOWUPS,
+        help=f"Maximum follow-up packs after the first pack (default {DEFAULT_MAX_FOLLOWUPS}; only with --stepwise)",
+    )
     args = parser.parse_args()
 
-    memory_cmds = (args.memory_write, args.memory_search, args.memory_list, args.memory_seed_samples)
+    memory_cmds = (
+        args.memory_write,
+        args.memory_search,
+        args.memory_list,
+        args.memory_seed_samples,
+        args.memory_seed_nack,
+        args.memory_ingest_log,
+        args.memory_similar,
+    )
     if sum(bool(flag) for flag in memory_cmds) > 1:
-        parser.error("choose only one of --memory-write, --memory-search, --memory-list, --memory-seed-samples")
+        parser.error(
+            "choose only one of --memory-write, --memory-search, --memory-list, "
+            "--memory-seed-samples, --memory-seed-nack, --memory-ingest-log, "
+            "--memory-similar"
+        )
     if any(memory_cmds) and args.pack:
-        parser.error("memory write/search/list/seed cannot be combined with --pack")
+        parser.error("memory write/search/list/seed/ingest-log cannot be combined with --pack")
 
     if args.memory_write:
         if not args.memory_type:
@@ -286,12 +468,42 @@ def main() -> None:
     if args.memory_seed_samples:
         _cmd_memory_seed(args)
         return
+    if args.memory_seed_nack:
+        _cmd_memory_seed_nack(args)
+        return
+    if args.memory_ingest_log:
+        _cmd_memory_ingest_log(args)
+        return
+    if args.memory_similar:
+        _cmd_memory_similar(args)
+        return
 
+    if args.stepwise and not args.pack:
+        parser.error("--stepwise requires --pack")
     if args.pack:
         explicit = [part.strip() for part in args.chunks.split(",") if part.strip()]
         if not args.query and not explicit:
             parser.error("--pack requires --query or --chunks")
         store = ChunkStore.load(args.pack)
+        if args.stepwise:
+            if not args.query:
+                parser.error("--stepwise requires --query")
+            if explicit:
+                parser.error("--stepwise does not take --chunks; follow-ups are derived from the first pack")
+            result = pack_context_stepwise(
+                store,
+                query=args.query,
+                input_budget=args.budget,
+                retrieved_budget=args.retrieved_budget,
+                memory_budget=args.memory_budget,
+                instruction_budget=args.instruction_budget,
+                candidate_k=args.k if args.k is not None else DEFAULT_CANDIDATE_K,
+                memory_store=_resolve_pack_memory(args),
+                memory_k=args.memory_k,
+                max_followups=args.max_followups,
+            )
+            _print_stepwise(result, args.pack_out)
+            return
         result = pack_context(
             store,
             query=args.query,

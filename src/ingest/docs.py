@@ -1,7 +1,6 @@
 from __future__ import annotations
 
 import re
-from html import unescape
 from pathlib import Path
 
 from .chunk import Chunk, estimate_tokens
@@ -14,6 +13,14 @@ _OVERLAP_CHARS = 400
 def _clean_heading(text: str) -> str:
     text = re.sub(r"`+|\[|\]|\(.*?\)$", "", text).strip()
     return re.sub(r"\s+", " ", text)
+
+
+def _body_after_heading(body: str) -> str:
+    """Return section text with the leading markdown heading line removed."""
+    lines = (body or "").splitlines()
+    if lines and _HEADING_RE.match(lines[0]):
+        return "\n".join(lines[1:]).strip()
+    return (body or "").strip()
 
 
 def _split_oversized(text: str, start_line: int, base_title: str) -> list[tuple[str, int, int, str]]:
@@ -109,6 +116,11 @@ def chunk_markdown(path: Path, rel_path: str, source_type: str = "spec") -> list
     for idx, (title, start, end, body) in enumerate(sections):
         if not body:
             continue
+        # Skip heading-only parents (e.g. "Controller Module Operations" with
+        # no body before the first child). Children already carry the parent
+        # trail in their title; packing a 5-token title wastes budget.
+        if _HEADING_RE.match(body.splitlines()[0] if body.splitlines() else "") and not _body_after_heading(body):
+            continue
         chunks.append(
             Chunk(
                 chunk_id=f"{rel_path}:{idx}",
@@ -124,92 +136,8 @@ def chunk_markdown(path: Path, rel_path: str, source_type: str = "spec") -> list
     return chunks
 
 
-def _visible_text(node) -> str:
-    from bs4 import NavigableString, Tag
-
-    parts: list[str] = []
-    for child in node.children:
-        if isinstance(child, NavigableString):
-            parts.append(str(child))
-        elif isinstance(child, Tag):
-            if child.name in {"script", "style", "nav"}:
-                continue
-            if child.name in {"h1", "h2", "h3", "h4", "h5", "h6"}:
-                continue
-            if child.name == "br":
-                parts.append("\n")
-            elif child.name in {"p", "li", "tr", "div", "pre", "table", "section"}:
-                parts.append("\n" + _visible_text(child) + "\n")
-            else:
-                parts.append(_visible_text(child))
-    return unescape(re.sub(r"\n{3,}", "\n\n", "".join(parts)))
-
-
 def chunk_html(path: Path, rel_path: str, source_type: str = "spec") -> list[Chunk]:
-    from bs4 import BeautifulSoup, Tag
+    """Chunk an HTML spec. Implementation lives in htmlspec (encoding, TOC, source lines)."""
+    from .htmlspec import chunk_html as _chunk_html
 
-    soup = BeautifulSoup(path.read_text(encoding="utf-8", errors="replace"), "html.parser")
-    for tag in soup(["script", "style", "nav"]):
-        tag.decompose()
-    root = soup.find("main") or soup.find("article") or soup.body or soup
-
-    headings = root.find_all(re.compile(r"^h[1-6]$")) if isinstance(root, Tag) else []
-    if not headings:
-        text = _visible_text(root).strip()
-        pieces = _split_oversized(text, 1, path.stem)
-        chunks = []
-        for idx, (title, start, end, body) in enumerate(pieces):
-            if body:
-                chunks.append(
-                    Chunk(
-                        chunk_id=f"{rel_path}:{idx}",
-                        source_type=source_type,
-                        path=rel_path,
-                        title=title,
-                        start_line=start,
-                        end_line=end,
-                        text=body,
-                        tokens=estimate_tokens(body),
-                    )
-                )
-        return chunks
-
-    chunks: list[Chunk] = []
-    idx = 0
-    for i, heading in enumerate(headings):
-        level = int(heading.name[1])
-        title = heading.get_text(" ", strip=True)
-        collected: list[str] = [title]
-        for sib in heading.next_siblings:
-            if isinstance(sib, Tag) and re.match(r"^h[1-6]$", sib.name or ""):
-                if int(sib.name[1]) <= level:
-                    break
-                # lower heading will be its own section
-                if int(sib.name[1]) == level + 0:
-                    break
-                if int(sib.name[1]) <= level:
-                    break
-                # stop at any heading (each heading starts a section)
-                break
-            if isinstance(sib, Tag):
-                collected.append(_visible_text(sib))
-            else:
-                collected.append(str(sib))
-        body = re.sub(r"\n{3,}", "\n\n", "\n".join(collected)).strip()
-        for title2, start, end, piece in _split_oversized(body, i + 1, title):
-            if not piece:
-                continue
-            chunks.append(
-                Chunk(
-                    chunk_id=f"{rel_path}:{idx}",
-                    source_type=source_type,
-                    path=rel_path,
-                    title=title2,
-                    start_line=start,
-                    end_line=end,
-                    text=piece,
-                    tokens=estimate_tokens(piece),
-                )
-            )
-            idx += 1
-    return chunks
+    return _chunk_html(path, rel_path, source_type)
