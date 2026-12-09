@@ -13,7 +13,7 @@
 # scripts/verif-mcp and drop the bridge.
 #
 # The *model* endpoint is configured separately on the harness — see
-# docs/dsh-deploy.md. Point it at local qwen3.8-27b, not a cloud API.
+# docs/dsh-deploy.md. Point it at local qwen4-35b-A3B, not a cloud API.
 
 - insert:
     - id: mcp-verif-assistant

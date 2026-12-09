@@ -12,7 +12,7 @@ DUT 是仓库里的合成小模块 `sim/rtl/i2c_lite_target.sv`（I2C-like 目�
 
 默认打包预算仍是 32K / 20K。opensim 不会写入 `data/memory/verif_memory.jsonl`；失败日志如需入库，请用夹具文件，例如 `data/memory/samples/opensim_fixture_memory.jsonl`。
 
-本地 qwen3.8-27b 不在本机运行。闭环可以用云端 DashScope 上的 `qwen3.8-27b`（可用 `DASHSCOPE_MODEL` 覆盖）作为小模型的替身，本机 Verilator 作为调试器的替身。这**不是**离线本地 Qwen 验收，也**不是**与 VCS/Verdi 兼容的证明。只有进程环境里已经有 `DASHSCOPE_API_KEY` 时才会真正调云端；默认模型名见 `opensim.cli env`。测试和 `--no-llm` 走确定性路径，不依赖该 API。不要把密钥写进文件、文档、日志或对话。
+离线验收的本地模型现为 `qwen4-35b-A3B`，本机不运行它。闭环仍可以用云端 DashScope 上的 `qwen3.8-27b`（可用 `DASHSCOPE_MODEL` 覆盖）作为**历史**小模型替身，本机 Verilator 作为调试器的替身。这是已冻结的云端替身：默认模型 id 仍是当时实际调用的 `qwen3.8-27b`，不是新的离线目标。这些结果只作历史对照，不得结转为本地 `qwen4-35b-A3B` 的验收或 RTL 评测通过。RTL 评测要在新的本地模型上重跑。这**不是**离线本地 Qwen 验收，也**不是**与 VCS/Verdi 兼容的证明。只有进程环境里已经有 `DASHSCOPE_API_KEY` 时才会真正调云端；默认模型名见 `opensim.cli env`。测试和 `--no-llm` 走确定性路径，不依赖该 API。不要把密钥写进文件、文档、日志或对话。
 
 ## 安装
 
@@ -115,7 +115,7 @@ PYTHONPATH=src python3 -m opensim.cli closed-loop --no-llm --fallback-scripted
 # 或：make -C sim closed-loop
 ```
 
-默认：若环境里已有 `DASHSCOPE_API_KEY` 就调用云端（模型默认 `qwen3.8-27b`，兼容模式端点与 `src/opensim/llm.py` 中一致）；否则走模板 / 不请求补丁。`--no-llm` 强制不调用 API。闭环会在工作副本里把地址比较写成 `!=` 以制造失败（仓库里的金 DUT 不动）。打包提示里**不会**告诉模型存在播种钩子，只给带 `path:line` 的上下文。原始 VCD 不会进入包或模型。
+默认：若环境里已有 `DASHSCOPE_API_KEY` 就调用云端（模型默认仍是历史替身 `qwen3.8-27b`，兼容模式端点与 `src/opensim/llm.py` 中一致；这不是离线目标 `qwen4-35b-A3B`）；否则走模板 / 不请求补丁。`--no-llm` 强制不调用 API。闭环会在工作副本里把地址比较写成 `!=` 以制造失败（仓库里的金 DUT 不动）。打包提示里**不会**告诉模型存在播种钩子，只给带 `path:line` 的上下文。原始 VCD 不会进入包或模型。已冻结的这次云端替身结果不得结转。
 
 产物写到 `notes/opensim-loop/`（可用 `--artifacts` 改）：提示词、模型回复、编译/仿真日志、打包文本、`summary.json`。写入前会去掉密钥。若模型输出无法应用，会记成 `unusable` 或 `error`，并如实报告 fail-then-pass 或 fail-then-still-fail。只有显式加上 `--fallback-scripted` 时才会做脚本修补，且不会把这次修补说成模型成功。
 
@@ -154,6 +154,6 @@ PYTHONPATH=src python3 -m unittest tests.test_opensim tests.test_opensim_loop te
 | 跑四条测试的回归，失败日志写入夹具记忆 | 代替 C2 去解析真实 VCS/Verdi 日志 |
 | 在工作副本上的比较错误上，用打包引用请模型补丁并重跑（或 `--no-llm` / 脚本回退） | 通用自动调试，或当作离线本地 Qwen / VCS 验收 |
 | 从 VCD 抽出带时间、信号、值的短文本并入库 | 把原始波形送进模型或验证记忆 |
-| `closed-loop` 把四条工作流串成一次云端替身调用（默认 `qwen3.8-27b`） | 替代线 A 离线验收，或证明与 VCS/Verdi 兼容 |
+| `closed-loop` 把四条工作流串成一次云端替身调用（默认仍是历史 `qwen3.8-27b`，不得结转为 `qwen4-35b-A3B`） | 替代线 A 离线验收，或证明与 VCS/Verdi 兼容 |
 
 Icarus Verilog 和 GTKWave 没有安装；若只想人工看波，可以自行加装 GTKWave，不是本原型的依赖。

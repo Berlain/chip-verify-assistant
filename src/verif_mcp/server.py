@@ -62,7 +62,7 @@ def _tool_schemas() -> list[dict[str, Any]]:
                 "(default 32K input: ~20K retrieved, 6K memory if the store exists, 6K "
                 "instructions reserved for the harness). Returns packed text, citations, "
                 "and token stats. Does not call a model; the harness should send the "
-                "packed context to local qwen3.8-27b. When VERIF_PACK_DIR is set, the "
+                "packed context to local qwen4-35b-A3B. When VERIF_PACK_DIR is set, the "
                 "pack text is written to wrapped workspace files and the tool result "
                 "returns stats, complete path:start-end citations, and those paths "
                 "instead of inlining retrieved_text (host tool-result limits such as "
@@ -360,7 +360,8 @@ class McpServer:
                         "Local chip-verification tools. Pack context with pack_context, then the "
                         "host must send retrieved + memory text plus its own instructions "
                         "(stay within the reserved instruction budget) to locally deployed "
-                        "qwen3.8-27b. This server never calls a cloud model."
+                        "qwen4-35b-A3B. The official 1M context does not change the locked "
+                        "32K default or 64K cap. This server never calls a cloud model."
                     ),
                 },
             )

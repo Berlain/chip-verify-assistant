@@ -196,7 +196,7 @@ def main() -> int:
     print(f"cwd={os.getcwd()}")
 
     url = (args.url or os.environ.get("QWEN_BASE_URL", "")).strip()
-    model = os.environ.get("QWEN_MODEL", "").strip() or "(unset, default would be qwen3.8-27b)"
+    model = os.environ.get("QWEN_MODEL", "").strip() or "(unset, default would be qwen4-35b-A3B)"
     print(f"QWEN_MODEL={model}")
     if not url:
         print("FAIL  QWEN_BASE_URL is unset; point the harness at a local OpenAI-compatible Qwen endpoint")

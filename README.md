@@ -1,6 +1,6 @@
 # chip-verify-assistant
 
-面向本地小模型（qwen3.8-27b）的芯片验证助手：用分层检索和验证记忆，把规格书、RTL 和 testbench 压进有限上下文预算，并带上引用。
+面向本地模型（`qwen4-35b-A3B`，MoE，名称所示约 3B 激活参数）的芯片验证助手：用分层检索和验证记忆，把规格书、RTL 和 testbench 压进有限上下文预算，并带上引用。
 
 一期范围是验证助手，不是闭环：查规格、定位相关代码、给下一步建议。运行时只指向本地模型，不调用外部云端模型。公司环境离线：索引、打包、验证记忆和 MCP 工具都在本机完成，不访问外网，也不做云端 embedding。
 
@@ -9,8 +9,8 @@
 - 已完成 OpenTitan I2C 的规格 / SystemVerilog 导入和带引用索引
 - 已完成按 32K（上限 64K）预算打包检索上下文；每条打包结果都带路径和行号引用
 - 已完成验证记忆的读写与按预算打包（结论、失败用例、VCS/工具文本结果）；原始波形 / FSDB 不会进入记忆或模型
-- 已完成本地 MCP stdio 服务，供 Claude Code / DeepSeek Harness 调用同一套工具；服务本身不调用任何模型。Harness 应把打包上下文发给本地 qwen3.8-27b
-- 已完成 OpenTitan I2C 一期三项验收（查规格 / 定位代码 / 下一步建议），写在 [docs/acceptance-i2c.md](docs/acceptance-i2c.md)；答案严格来自 32K 打包上下文，不是云端模型输出
+- 已完成本地 MCP stdio 服务，供 Claude Code / DeepSeek Harness 调用同一套工具；服务本身不调用任何模型。Harness 应把打包上下文发给本地 qwen4-35b-A3B
+- 已写下 OpenTitan I2C 三题的打包记录（查规格 / 定位代码 / 下一步建议），见 [docs/acceptance-i2c.md](docs/acceptance-i2c.md)。那是历史打包直出和 qwen3.8-27b 联网评测，答案来自 32K 打包上下文，不是本地 qwen4-35b-A3B 的 4.1 通过；4.1 仍须在新模型上先完成
 
 ## 导入索引
 
@@ -27,7 +27,7 @@ PYTHONPATH=src python3 -m ingest.cli data/opentitan/hw/ip/i2c \
 
 ## 按预算打包检索
 
-默认输入预算 32K tokens，按约 20K 检索材料 / 6K 验证记忆 / 6K 系统与任务说明划分。`--budget 64000` 会按同一比例放大三个桶（也可用 `--retrieved-budget` 等单独覆盖）。另有 8K 留给模型输出，打包器不会占用。不会去填满模型官方的 256K 窗口。
+默认输入预算 32K tokens，按约 20K 检索材料 / 6K 验证记忆 / 6K 系统与任务说明划分。`--budget 64000` 会按同一比例放大三个桶（也可用 `--retrieved-budget` 等单独覆盖）。上限 64K。另有 8K 留给模型输出，打包器不会占用。`qwen4-35b-A3B` 的官方上下文是 1M token，这不改变默认 32K，也不改变 64K 上限。不要把材料填进这 1M。分步跟进包一次只送一个，绝不拼接。
 
 ```bash
 cd /path/to/verif-assistant
@@ -88,7 +88,7 @@ PYTHONPATH=src python3 -m ingest.cli --memory-seed-samples
 
 ## 接入 Claude Code / DeepSeek Harness（本地 MCP）
 
-本仓库提供一个 **stdio MCP 服务**（标准库实现，无需安装 MCP SDK，也不访问外网）。工具包括 `search_chunks`、`pack_context`、`memory_search` / `memory_write` / `memory_list`、`get_budget`。服务本身 **不会** 调用 Claude、DeepSeek 或任何云端模型；在公司离线环境里，由 harness 把打包上下文发给本地 qwen3.8-27b。
+本仓库提供一个 **stdio MCP 服务**（标准库实现，无需安装 MCP SDK，也不访问外网）。工具包括 `search_chunks`、`pack_context`、`memory_search` / `memory_write` / `memory_list`、`get_budget`。服务本身 **不会** 调用 Claude、DeepSeek 或任何云端模型；在公司离线环境里，由 harness 把打包上下文发给本地 qwen4-35b-A3B。
 
 启动：
 
@@ -106,7 +106,7 @@ Harness 侧的模型地址应指向本地 Qwen，例如：
 
 ```bash
 export QWEN_BASE_URL=http://127.0.0.1:8000/v1
-export QWEN_MODEL=qwen3.8-27b
+export QWEN_MODEL=qwen4-35b-A3B
 ```
 
 更完整的说明、工具列表和注意事项见 [docs/mcp.md](docs/mcp.md)。调用 `pack_context` 并组装送给模型的消息，见 [.agents/skills/verif-assistant/SKILL.md](.agents/skills/verif-assistant/SKILL.md)。
@@ -120,17 +120,17 @@ PYTHONPATH=src python3 -m verif_mcp.smoke
 
 ## 离线部署与验收
 
-公司离线环境的部署步骤、网络隔离要求和分层验收标准见 [docs/offline-deploy.md](docs/offline-deploy.md)。一期核心仍须在本地 qwen3.8-27b 上重跑 OpenTitan I2C 三题；联网评测不能代替离线验收。
+公司离线环境的部署步骤、网络隔离要求和分层验收标准见 [docs/offline-deploy.md](docs/offline-deploy.md)。一期核心仍须先在本地 qwen4-35b-A3B 上重跑 OpenTitan I2C 三题（4.1）；线 A 的 4.2、C2 和 RTL 评测也要在该模型上重跑。此前 qwen3.8-27b 的结果，包括已冻结的 DSH 云端替身，只作历史对照，不得结转。联网评测不能代替离线验收。
 
 后续开发计划（当前状态，以及线 A、C2 现场校准和 B4）见 [docs/dev-plan.md](docs/dev-plan.md)。C2 在研发网现场做，真实日志正文不带出内网。B1/B2 的打包前后对比、三题重跑命令和 NACK 记忆写入见 [docs/pack-recall.md](docs/pack-recall.md)。HTML 规格导入说明见 [docs/html-ingest.md](docs/html-ingest.md)。
 
 ## 开源仿真原型
 
-开源仿真原型（Verilator、合成 I2C-like 小 DUT 上的自动 TB / 回归 / 播种修 bug / 波形文本）见 [docs/opensim.md](docs/opensim.md)。闭环命令：`PYTHONPATH=src python3 -m opensim.cli closed-loop`（云端 `qwen3.8-27b` 替身小模型，Verilator 替身调试器；不是离线本地 Qwen 验收，也不是 VCS/Verdi 兼容证明）。这不是 VCS/Verdi、线 A 或 C2 的替代，也不能作为公司侧自动 TB/回归/修 bug/波形在 A 与 C 打通前立项的理由。
+开源仿真原型（Verilator、合成 I2C-like 小 DUT 上的自动 TB / 回归 / 播种修 bug / 波形文本）见 [docs/opensim.md](docs/opensim.md)。闭环命令：`PYTHONPATH=src python3 -m opensim.cli closed-loop`（云端 `qwen3.8-27b` 是已冻结的历史替身，不是离线验收目标；离线目标现为本地 `qwen4-35b-A3B`。Verilator 替身调试器。不是离线本地 Qwen 验收，也不是 VCS/Verdi 兼容证明）。这些 27B 替身结果不得结转。这不是 VCS/Verdi、线 A 或 C2 的替代，也不能作为公司侧自动 TB/回归/修 bug/波形在 A 与 C 打通前立项的理由。
 
 ## 一期验收（OpenTitan I2C）
 
-三项验收任务（目标 clock stretching、控制器 FSM 与 `cio_scl_i`、Controller NACK handling）的打包统计、带引用的规格/代码结论和下一步验证建议，见 [docs/acceptance-i2c.md](docs/acceptance-i2c.md)。撰写时只使用默认 32K 预算下 `pack_context` 的结果；本地 qwen3.8-27b 若未运行，不会假装由模型作答。
+三项验收任务（目标 clock stretching、控制器 FSM 与 `cio_scl_i`、Controller NACK handling）的打包统计、带引用的规格/代码结论和下一步验证建议，见 [docs/acceptance-i2c.md](docs/acceptance-i2c.md)。那份记录撰写时只使用默认 32K 预算下 `pack_context` 的结果；其中的模型结果是历史 qwen3.8-27b 联网评测，本地 qwen3.8-27b 当时未运行，不会假装由那个模型作答。这些历史 27B 结果不得结转为本地 qwen4-35b-A3B 的通过。
 
 ## License
 
