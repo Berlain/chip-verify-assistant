@@ -2,7 +2,7 @@
 
 The verification assistant is a **local, air-gapped stdio MCP server**. It wraps the existing ingest index, budget packer, and verification memory. It never calls Claude, DeepSeek, or any cloud model, and it makes no outbound API or embedding requests.
 
-The host (Claude Code or DeepSeek Harness) is only a UI/tool runner. After `pack_context` returns, the harness must send the packed retrieved text, packed memory text, and its own instructions (kept within the reserved 6K instruction bucket at 32K input) to a **locally deployed qwen3.8-27b**. This repository does not invoke that model in phase 1.
+The host (Claude Code or DeepSeek Harness) is only a UI/tool runner. After `pack_context` returns, the harness must send the packed retrieved text, packed memory text, and its own instructions (kept within the reserved 6K instruction bucket at 32K input) to a **locally deployed qwen4-35b-A3B** (MoE; the name indicates about 3B active parameters). This repository does not invoke that model in phase 1. Earlier qwen3.8-27b results, including the frozen DSH cloud stand-in, are historical comparison only and must not be carried over.
 
 ## Start the server (stdio)
 
@@ -40,7 +40,7 @@ No Python MCP SDK is required (stdlib only). There is nothing to `pip install` f
 - `memory_search_similar` — recall similar past failures by class/fingerprint (C2 preparation on sample logs; real-log C2 is an on-site calibration in the research network, see [offline-deploy.md](offline-deploy.md) section 4.3, and log bodies must not leave the intranet)
 - `get_budget` — show the 32K / 64K bucket split and the 8K output reserve
 
-Locked budget: default 32K input (~20K retrieved, 6K memory, 6K instructions), cap 64K, 8K reserved for model output, citations on every packed item. Do not fill a 256K window.
+Locked budget: default 32K input (~20K retrieved, 6K memory, 6K instructions), cap 64K, 8K reserved for model output, citations on every packed item. The official 1M context of qwen4-35b-A3B does not change that default or that cap. Do not fill the 1M window. Stepwise follow-up packs are sent one at a time and are never concatenated.
 
 ## Claude Code
 
@@ -54,7 +54,7 @@ claude mcp add --transport stdio --scope project verif-assistant -- ./scripts/ve
 
 If the harness working directory is not the repo, use an absolute path to the wrapper (see `configs/mcp/claude_desktop_config.snippet.json`). Claude Desktop uses the same `mcpServers` object in `claude_desktop_config.json` (for example `~/.config/Claude/claude_desktop_config.json` on Linux).
 
-This server does not need an Anthropic API key. Configure Claude Code / the company harness so the *model* it chats with is local qwen3.8-27b, not a cloud Claude endpoint.
+This server does not need an Anthropic API key. Configure Claude Code / the company harness so the *model* it chats with is local qwen4-35b-A3B, not a cloud Claude endpoint.
 
 ## DeepSeek Harness
 
@@ -67,7 +67,7 @@ Full install, registration, and the live `pack_context` call are in [dsh-deploy.
 
 If a later DSH client speaks Content-Length, point those examples back at `scripts/verif-mcp` and skip the bridge. Tool names typically look like `mcp__verif-assistant__pack_context`.
 
-The DeepSeek *model* must also be replaced, in the company offline environment, with local qwen3.8-27b. Do not let the harness call `api.deepseek.com`. A short install reminder is in [offline-deploy.md](offline-deploy.md) section 3.3; a networked wiring test does not replace that offline smoke. See below.
+The DeepSeek *model* must also be replaced, in the company offline environment, with local qwen4-35b-A3B. Do not let the harness call `api.deepseek.com`. A short install reminder is in [offline-deploy.md](offline-deploy.md) section 3.3; a networked wiring test does not replace that offline smoke. See below.
 
 ## Local Qwen endpoint (harness-side)
 
@@ -75,7 +75,7 @@ Set these on the harness, not as required env for this MCP server:
 
 ```bash
 export QWEN_BASE_URL=http://127.0.0.1:8000/v1
-export QWEN_MODEL=qwen3.8-27b
+export QWEN_MODEL=qwen4-35b-A3B
 ```
 
 A copy lives in `configs/mcp/qwen.env.example`. The exact DSH / Claude Code field names for a custom OpenAI-compatible backend vary by version; use whatever “base URL + model name” setting your harness documents, pointed at the local server.
