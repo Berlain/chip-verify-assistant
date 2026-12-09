@@ -1,4 +1,4 @@
-# verif-assistant
+# chip-verify-assistant
 
 面向本地小模型（qwen3.8-27b）的芯片验证助手：用分层检索和验证记忆，把规格书、RTL 和 testbench 压进有限上下文预算，并带上引用。
 
