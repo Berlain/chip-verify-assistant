@@ -132,3 +132,7 @@ PYTHONPATH=src python3 -m verif_mcp.smoke
 
 三项验收任务（目标 clock stretching、控制器 FSM 与 `cio_scl_i`、Controller NACK handling）的打包统计、带引用的规格/代码结论和下一步验证建议，见 [docs/acceptance-i2c.md](docs/acceptance-i2c.md)。撰写时只使用默认 32K 预算下 `pack_context` 的结果；本地 qwen3.8-27b 若未运行，不会假装由模型作答。
 
+## License
+
+本项目以 Apache License 2.0 授权，全文见 [LICENSE](LICENSE)。第三方内容的归属见 [NOTICE](NOTICE)。
+

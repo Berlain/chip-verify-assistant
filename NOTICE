@@ -1,0 +1,58 @@
+verif-assistant
+Copyright 2026 Alen Liao (GitHub: Berlain)
+
+This project is licensed under the Apache License, Version 2.0.
+A copy of the license is in the LICENSE file at the root of this repository.
+
+Third-party notices
+-------------------
+
+This product includes material from OpenTitan, Copyright lowRISC contributors, licensed under the Apache License 2.0.
+Upstream repository: https://github.com/lowRISC/opentitan
+
+The included material is excerpted from the OpenTitan I2C IP (specification,
+RTL, and design-verification sources under hw/ip/i2c). Those excerpts carry:
+
+    Copyright lowRISC contributors (OpenTitan project).
+    Licensed under the Apache License, Version 2.0, see LICENSE for details.
+    SPDX-License-Identifier: Apache-2.0
+
+Where it appears in this repository:
+
+- data/index/i2c_chunks.jsonl
+  Chunked text of the OpenTitan I2C specification, RTL, and testbench.
+  The only copyright line in that index is the lowRISC OpenTitan notice above.
+
+- notes/acceptance-packs/
+  Packed retrieval text and extracted snippets taken from that index:
+    notes/acceptance-packs/stretch-retrieved.txt
+    notes/acceptance-packs/scl-retrieved.txt
+    notes/acceptance-packs/nack-retrieved.txt
+    notes/acceptance-packs/extracted/
+  Saved answers under notes/acceptance-packs/dashscope-eval/ quote those
+  same excerpts. The eval script in that directory is project code.
+
+The OpenTitan tree is not vendored. data/opentitan/ is gitignored; clone
+the upstream repository there only if you need to rebuild the index.
+
+Other files checked
+-------------------
+
+No other third-party benchmark or sample corpus is included.
+
+These were written for this repository and are covered by the project license:
+
+- data/samples/html/
+  Synthetic HTML fixtures, including a made-up help-center page.
+- data/memory/samples/ and the labeled sample entries in
+  data/memory/verif_memory.jsonl
+  Fictional tool logs for memory tests, not captured vendor output.
+  The sim fixture contains the line "Chronologic VCS simulator copyright
+  (c) Synopsys Inc." as simulated log text. It is not a Synopsys program,
+  library, or log.
+- sim/rtl/, sim/tb/, and tests/fixtures/opensim/
+  Synthetic I2C-like teaching DUT and testbenches. Not OpenTitan I2C.
+
+OpenTitan's upstream NOTICE also attributes Ibex, the PULP RISC-V debug
+module, and CHERIoT. That code is not in this repository, so those notices
+are not reproduced here.
