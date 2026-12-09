@@ -18,7 +18,23 @@ from pathlib import Path
 
 BASE_URL = "https://dashscope.aliyuncs.com/compatible-mode/v1"
 FIRST_MODEL = "qwen3.8-27b"
-PACK_DIR = Path("/workspace/verif-assistant/notes/acceptance-packs")
+
+
+def acceptance_pack_dir() -> Path:
+    """Directory of the stretch/scl/nack acceptance packs.
+
+    Defaults to the parent of this file (``notes/acceptance-packs``).
+    Set VERIF_ACCEPTANCE_PACK_DIR to override; absolute paths are used as
+    given, and relative paths are resolved from the current working directory.
+    VERIF_PACK_DIR is the MCP pack-export directory and is not read here.
+    """
+    override = os.environ.get("VERIF_ACCEPTANCE_PACK_DIR", "").strip()
+    if override:
+        return Path(override).expanduser().resolve()
+    return Path(__file__).resolve().parent.parent
+
+
+PACK_DIR = acceptance_pack_dir()
 OUT_DIR = PACK_DIR / "dashscope-eval"
 TIMEOUT_S = 600
 MAX_TOKENS = 8000
