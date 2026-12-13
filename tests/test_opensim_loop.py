@@ -34,6 +34,7 @@ def _assert_no_key_leak(*texts: str) -> None:
 
 class TestModelDefaults(unittest.TestCase):
     def test_default_model_is_qwen38_27b(self) -> None:
+        """Frozen historical DashScope stand-in. Not the offline target (qwen4-35b-A3B)."""
         self.assertEqual(DEFAULT_MODEL, "qwen3.8-27b")
         # resolve_model uses env override; do not assume DASHSCOPE_MODEL is unset.
         saved = os.environ.get("DASHSCOPE_MODEL")

@@ -4,13 +4,13 @@
 
 官方仓库：[DeepSeek Harness](https://github.com/deepseek-ai/deepseek-harness)（默认分支是 `master`）。
 
-**锁定口径：** 公司离线环境里，DSH 的模型必须指向本地部署的 qwen3.8-27b，禁止指向 `api.deepseek.com` 或其他云端网关。可联网开发机上的接线试验不能代替离线实装冒烟。MCP 服务本身不访问网络，也不调用模型。
+**锁定口径：** 公司离线环境里，DSH 的模型必须指向本地部署的 qwen4-35b-A3B（MoE，名称所示约 3B 激活参数；官方上下文 1M，不改变锁定的 32K 默认和 64K 上限），禁止指向 `api.deepseek.com` 或其他云端网关。此前 qwen3.8-27b 的结果，包括已冻结的 DSH 云端替身，只作历史对照，不得结转。可联网开发机上的接线试验不能代替离线实装冒烟。MCP 服务本身不访问网络，也不调用模型。
 
 ## 1. 前置条件
 
 - Node.js ≥ 22.19（曾在 Node v24 上验证过安装和实呼）。
 - 本仓库已就位，并且 I2C 索引可用于 `pack_context` 冒烟（默认 `data/index/i2c_chunks.jsonl`）。
-- 离线验收还需要本机可访问的 OpenAI 兼容接口，模型名为 `qwen3.8-27b`。示例环境变量见 `configs/mcp/qwen.env.example`。这些变量配在 **harness 侧**，不是 MCP 服务的必填项。
+- 离线验收还需要本机可访问的 OpenAI 兼容接口，模型名为 `qwen4-35b-A3B`。示例环境变量见 `configs/mcp/qwen.env.example`（地址用 `http://127.0.0.1:8000/v1` 这类本机占位，不要写入密钥或内网主机名）。这些变量配在 **harness 侧**，不是 MCP 服务的必填项。
 
 离线网不要在现场机器直接访问公网 npm。应事先把 Node 和 `@deepseek-ai/dsh`（以及与 `dsh --version` 对齐的 `@deepseek-ai/dsh-mcp-client`）制品拷入。
 
@@ -41,7 +41,7 @@ MCP 插件包 `@deepseek-ai/dsh-mcp-client` 必须与 `dsh --version` 使用同�
 
 ## 3. 把模型指到本地 Qwen
 
-启动后打开 **Settings → Models**，把模型配成本地 qwen3.8-27b 的 OpenAI 兼容接口。字段名以现场 DSH 为准，官方指南见 [Configure models](https://github.com/deepseek-ai/deepseek-harness/blob/master/docs/user/guide/providers.md)。
+启动后打开 **Settings → Models**，把模型配成本地 qwen4-35b-A3B 的 OpenAI 兼容接口。字段名以现场 DSH 为准，官方指南见 [Configure models](https://github.com/deepseek-ai/deepseek-harness/blob/master/docs/user/guide/providers.md)。换到这个模型后，先按 [offline-deploy.md](offline-deploy.md) 第 6 节核对分词器、思考模式默认值、工具调用格式与 MCP 兼容、对话模板，以及离线硬件上的 prefill 延迟和显存。
 
 不要填写 `api.deepseek.com` 或其他云端地址。密钥只放在环境变量或 DSH 自己的安全配置里，不要写进本仓库、聊天记录或配置样例。
 
@@ -124,5 +124,5 @@ DeepSeek Harness 0.2.2-rc.5 会把超过 `spill-policy.maxInlineTokens`（默认
 ## 6. 和离线验收的关系
 
 - 本节的安装、注册和一次 `pack_context` 实呼，是 B4 的接线内容。
-- 离线 B4 必须在研发网完成：模型指向本地 qwen3.8-27b，并用 [offline-deploy.md](offline-deploy.md) 第 3.8 节证明本次运行没有外网请求。
+- 离线 B4 必须在研发网完成：模型指向本地 qwen4-35b-A3B，并用 [offline-deploy.md](offline-deploy.md) 第 3.8 节证明本次运行没有外网请求。qwen3.8-27b 上的旧结果不得结转。
 - 用云端 OpenAI 兼容接口做的联网接线，即使查询相同、引用看起来正常，也不能算离线验收通过。

@@ -6,8 +6,11 @@ logged in full. Tests and offline flows must use the deterministic path and
 must not require this module to succeed.
 
 The default stand-in model is qwen3.8-27b (overridable by DASHSCOPE_MODEL).
-This is a cloud stand-in for the local small model, not offline local-qwen
-acceptance.
+That id is the frozen historical cloud stand-in that was actually called.
+It is not the offline acceptance target. Phase-1 offline acceptance targets
+a locally deployed qwen4-35b-A3B; these DashScope results must not be carried
+over. The official 1M context of that local model does not change the locked
+32K default or 64K cap.
 """
 
 from __future__ import annotations

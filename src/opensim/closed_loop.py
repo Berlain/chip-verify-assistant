@@ -1,8 +1,10 @@
 """Closed loop: auto-TB, regress, pack citations, model patch, re-run.
 
-Cloud model (default qwen3.8-27b on DashScope compatible-mode) stands in for
-the local small model. Verilator stands in for the company debugger. This is
-not offline local-qwen acceptance and not VCS/Verdi compatibility.
+Cloud model (default qwen3.8-27b on DashScope compatible-mode) is the frozen
+historical stand-in for the previous local model. Offline acceptance now
+targets local qwen4-35b-A3B; these cloud results must not be carried over.
+Verilator stands in for the company debugger. This is not offline local-qwen
+acceptance and not VCS/Verdi compatibility.
 
 The model is given packed, cited text (logs, wave text, DUT slices). It is not
 told about a seed hook. Patches are applied only on a working copy. Raw waves
@@ -492,9 +494,10 @@ def run_closed_loop(
         "stages": [asdict(s) for s in report.stages],
         "artifacts_dir": str(artifacts),
         "notes": (
-            "Cloud model is a stand-in for local qwen3.8-27b; Verilator is a stand-in "
-            "for VCS/Verdi. This is not offline local-qwen acceptance and not VCS/Verdi "
-            "compatibility. Raw waveforms were not sent to the model or memory."
+            "Historical cloud stand-in remains qwen3.8-27b on DashScope; it is not "
+            "acceptance of local qwen4-35b-A3B. Verilator is a stand-in for VCS/Verdi. "
+            "This is not offline local-qwen acceptance and not VCS/Verdi compatibility. "
+            "Raw waveforms were not sent to the model or memory."
         ),
     }
     report.summary_path = _write(

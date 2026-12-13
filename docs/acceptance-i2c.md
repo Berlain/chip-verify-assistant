@@ -2,6 +2,8 @@
 
 本文是 verif-assistant 一期验收记录：验证助手，不是闭环。对每个问题只做三件事——查规格、定位相关 RTL / testbench、给出可执行的下一步验证建议。不编写完整 testbench，不跑回归，不自动修 bug。
 
+> **历史 27B 记录，不得结转。** 下文保留当时的打包器直出，以及 2026-11-28 DashScope `qwen3.8-27b` 联网评测的原始记录，模型 id 与判定都不再改写。一期离线验收现以本地 `qwen4-35b-A3B` 为准。这些 `qwen3.8-27b` 结果，包括已冻结的 DSH 云端替身，只作历史对照，不能当作新模型的 4.1、4.2、C2 或 RTL 评测通过。4.1 仍须先在新模型上完成。
+
 **这些答案不是本地 qwen3.8-27b（本次未启动）或任何云端模型生成的。** 每题都先用现有 `pack_context`（默认 32K 输入：约 20K 检索 / 6K 验证记忆 / 6K 说明预留，8K 输出预留）对 `data/index/i2c_chunks.jsonl` 和 `data/memory/verif_memory.jsonl` 打包，然后**只根据打包结果**陈述事实；引用一律是包内的路径 + 行号。这与 harness 将来交给本地 Qwen 的 payload 相同。包里没有的内容会在 Gaps 中写明，不会从索引或源码树补写。
 
 打包命令等价于：
@@ -207,7 +209,7 @@ Programmer's Guide “Controller Module Operations” 在本包中**只有标题
 
 ---
 
-## DashScope 联网评测（2026-11-28）
+## DashScope 联网评测（2026-11-28，历史 qwen3.8-27b 结果）
 
 本次是对**已有打包上下文**的 **DashScope 联网评测**，不是离线本地 qwen3.8-27b 验收，也未改写上文的 pack-only 答案。三题均复用 `notes/acceptance-packs/` 中已有 retrieved / memory 备份，未重新打包。评测脚本在说明桶内加入了约 455 字符的系统提示（远低于预留 6K），要求只根据打包材料作答、引用 path:start-end、区分 sample fixture，并写出查规格 / 定位代码 / 下一步建议与 Gaps。
 

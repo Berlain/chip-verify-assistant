@@ -8,13 +8,13 @@ description: >-
 
 一期只做三件事：查规格、定位相关 RTL / testbench、给出下一步验证建议。不编写完整 testbench，不跑回归，不自动修 bug，不把原始波形（FSDB/VPD/VCD/WLF）送进模型。
 
-验证助手是本地隔离的 stdio MCP（`verif-assistant`）。它只打包带引用的上下文，不调用模型。打包后，由宿主（Claude Code 或 DeepSeek Harness）把系统提示词、题目和打包材料送给**本地 qwen3.8-27b**。离线环境不要指向 `api.deepseek.com` 或其他云端模型。
+验证助手是本地隔离的 stdio MCP（`verif-assistant`）。它只打包带引用的上下文，不调用模型。打包后，由宿主（Claude Code 或 DeepSeek Harness）把系统提示词、题目和打包材料送给**本地 qwen4-35b-A3B**（MoE，名称所示约 3B 激活参数）。离线环境不要指向 `api.deepseek.com` 或其他云端模型。此前 qwen3.8-27b 的结果，包括已冻结的 DSH 云端替身，只作历史对照，不得结转。
 
 ## 锁定约束
 
-- 默认输入预算 32K：约 20K 检索、6K 验证记忆、6K 系统/任务说明；输出预留 8K；可配上限 64K。不要填满官方 256K 窗口，不要提高默认预算。
+- 默认输入预算 32K：约 20K 检索、6K 验证记忆、6K 系统/任务说明；输出预留 8K；可配上限 64K。`qwen4-35b-A3B` 的官方上下文是 1M token，这不改变默认 32K，也不改变 64K 上限。不要填满这 1M，不要提高默认预算。任何放宽都要等 [offline-deploy.md](../../../docs/offline-deploy.md) 里计划中的对照实验。
 - 每一条打包内容都必须带 `path:start-end` 引用。
-- 首包不够时用分步取证（`pack_context_stepwise` 或换一个更具体的 query 再 `pack_context`）。后续包**一步一步**送给模型，不要拼成一个更大的窗口。
+- 首包不够时用分步取证（`pack_context_stepwise` 或换一个更具体的 query 再 `pack_context`）。后续包**一次一个**送给模型，绝不拼接，也不要拼成一个更大的窗口。
 - 不要把漏掉的切片硬塞进无关的包。
 - VCS/Verdi 只接文本日志交付（`memory_ingest_log`）。公司内网日志不得带出研发网。
 

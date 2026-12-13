@@ -114,9 +114,11 @@ class VerifTools:
             "max_input_budget": MAX_INPUT_BUDGET,
             "notes": (
                 "Default split is ~20K retrieved / 6K memory / 6K instructions at 32K input. "
-                "The 8K output reserve is not consumed by packing. Do not fill a 256K context window. "
+                "The 8K output reserve is not consumed by packing. "
+                "qwen4-35b-A3B's official 1M context does not change the locked 32K default or 64K cap. "
+                "Do not fill that 1M window. Stepwise follow-up packs are sent one at a time and never concatenated. "
                 "This service does not call a model; the harness should send packed context plus "
-                "its own instructions (within the instruction bucket) to local qwen3.8-27b."
+                "its own instructions (within the instruction bucket) to local qwen4-35b-A3B."
             ),
             "index": str(self.index),
             "memory": str(self.memory),

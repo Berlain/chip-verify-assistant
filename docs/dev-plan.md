@@ -1,6 +1,6 @@
 # 后续开发计划
 
-本文更新于 2026-11-29（Asia/Shanghai）。部署与验收仍以 [offline-deploy.md](offline-deploy.md) 为准。C2 改为在研发网现场完成，因为真实 VCS/Verdi 文本日志无法从公司内网带出。
+本文更新于 2026-11-29（Asia/Shanghai）。2026-12-10：离线运行时模型改为本地 `qwen4-35b-A3B`。下文写成已完成的 DashScope `qwen3.8-27b` 评测，以及云端替身闭环，是历史 27B 结果，不得结转为新模型的 4.1、4.2、C2 或 RTL 评测通过。部署与验收仍以 [offline-deploy.md](offline-deploy.md) 为准。4.1 仍须先完成，才能做一期收口。C2 改为在研发网现场完成，因为真实 VCS/Verdi 文本日志无法从公司内网带出；C2 也要在新模型上重跑。
 
 并行原则不变：线 A（离线部署和公司模块验收）由你在研发网进行，不卡住这边在输入到达后插入的校准和冒烟。VCS / Verdi 只在研发网执行，不在助手侧电脑上安装或调用；这边只接收文本日志和 Verdi 导出的失败说明。原始波形（FSDB / VPD / VCD 等）仍不进入记忆或模型。自动写完整 testbench、跑回归、自动修 bug，等线 A 和线 C 打通后再单独立项。
 
@@ -16,21 +16,21 @@
 | B1 | 已完成 | 默认 32K / 20K 预算未抬。任务 1 的 ToO 超时专节、host/target stretch vseq 和具名 testplan，以及任务 3 的 `host_mode_halt_on_nak`，已进入 20K 包。首包里词面匹配弱、仍进不去的条目见 [pack-recall.md](pack-recall.md)；不靠抬预算或硬塞进不相关的包来补。 |
 | B2 | 已完成 | `stretch` / `stretching` 可互相命中；NACK 规格结论（ToO `:88-110`）打包可召回。 |
 | B3 | 已完成（合成样例 + 本地私有导出校准） | 编码探测、目录页降权、源 HTML 标题区间引用已达到目标。已用一份本地私有 HTML 导出做过真实页面校准，随后又对一份更大的同风格离线导出做过规模测量：朴素拼接 token 超过 64K。这只是助手侧本地校准，不能替代研发网上的正式 4.2。说明见 [html-ingest.md](html-ingest.md)。导出和索引留在仓库外，未改 I2C 索引和默认预算。 |
-| 一期联网评测 | 已完成 | DashScope 上 OpenTitan I2C 三题已通过。这是评测，不能替代离线 4.1 / 4.2 验收。 |
+| 一期联网评测 | 已完成（历史 27B） | DashScope 上 OpenTitan I2C 三题曾以 `qwen3.8-27b` 通过。这是历史对照，不能替代离线 4.1 / 4.2，也不得结转为本地 `qwen4-35b-A3B` 的通过。 |
 
 ## 接下来的优先级
 
 1. 线 A：你在研发网做离线部署和 4.2 公司模块验收（与下面各项并行）
 2. C2：在研发网现场用真实 VCS/Verdi 文本日志校准失败分类和同类召回（日志正文不带出内网）
 3. B3 真实网页校准：已用本地私有 HTML 导出做过（见 [html-ingest.md](html-ingest.md)）
-4. B4：部署 Deepseek Harness 并做一次真实 MCP 调用（步骤见 [dsh-deploy.md](dsh-deploy.md)）；公司离线环境里模型必须指向本地 qwen3.8-27b，不能指向 `api.deepseek.com`
+4. B4：部署 Deepseek Harness 并做一次真实 MCP 调用（步骤见 [dsh-deploy.md](dsh-deploy.md)）；公司离线环境里模型必须指向本地 qwen4-35b-A3B，不能指向 `api.deepseek.com`
 5. 线 A 和线 C 打通后，再单独立项后续能力（现在不开工）
 
 不等线 A 的结果，主线已补上分步取证：一次 20K 包不够时，从首包已有引用抽出跟进查询再取，专门消化 [pack-recall.md](pack-recall.md) 里因词面匹配弱而进不了首包的缺口。默认预算未抬，首包内容未硬塞。用法见该文档。
 
 ## 线 A（你来做，与开发并行）
 
-按 [offline-deploy.md](offline-deploy.md) 完成离线部署，并用裸拼超过 64K 的公司内部模块做 4.2 验收。部署时对照本地 qwen3.8-27b 与云端评测在这三项上是否一致：量化精度、最大上下文、采样参数。同一套 I2C 三题可在部署时作为 4.1 短检查跑完。群里只同步通过或失败；内网地址、密钥和完整检查报告留在研发网。
+按 [offline-deploy.md](offline-deploy.md) 完成离线部署，并用裸拼超过 64K 的公司内部模块做 4.2 验收。部署时对照本地 `qwen4-35b-A3B` 在这三项上的现场值：量化精度、最大上下文、采样参数。官方 1M 上下文不改变锁定的 32K 默认和 64K 上限。此前云端 `qwen3.8-27b` 评测只作历史对照，不得结转。同一套 I2C 三题可在部署时作为 4.1 短检查跑完，但 4.1 仍须先在新模型上通过，才能做一期收口。线 A 的 4.2、C2 和 RTL 评测都要在新模型上重跑。群里只同步通过或失败；内网地址、密钥和完整检查报告留在研发网。
 
 ## 现场插入项（现在不空等）
 
@@ -49,7 +49,7 @@ C2 与 B4 仍互相不阻塞：C2 在研发网现场做，不再等待把日志�
 
 这不是线 A 的离线公司部署，也不是 C2 的真实 VCS/Verdi 日志校准，更不能替代研发网上的 VCS/Verdi。官方 OpenTitan I2C UVM / dvsim 不能作为本原型的验收标准（它不会在 Icarus/Verilator 上跑起来）。DUT 是仓库内可被 Verilator 编译的合成 I2C-like 小模块（`sim/rtl/i2c_lite_target.sv`），不是公司 RTL，也不是 OpenTitan I2C 本身。原始波形仍不得进入记忆或模型；只入库从 VCD 抽出的短文本。
 
-`closed-loop`（见 [opensim.md](opensim.md)）用云端 DashScope 的 `qwen3.8-27b` 作为本地小模型的替身，用本机 Verilator 作为调试器的替身，把自动 TB、回归、带引用打包和补丁重跑串成一次闭环。这不是离线本地 Qwen 验收，也不是与 VCS/Verdi 兼容的证明。
+`closed-loop`（见 [opensim.md](opensim.md)）曾用云端 DashScope 的 `qwen3.8-27b` 作为当时本地小模型的替身，用本机 Verilator 作为调试器的替身，把自动 TB、回归、带引用打包和补丁重跑串成一次闭环。这是已冻结的历史 27B 云端替身，不是离线本地 `qwen4-35b-A3B` 验收，也不是与 VCS/Verdi 兼容的证明。RTL 评测必须在新的本地模型上重跑，这些替身结果不得结转。代码里的 DashScope 默认模型 id 仍是当时实际调用的 `qwen3.8-27b`，用来保持这份历史记录，而不是把离线目标改回去。
 
 本原型不能作为线 A 与线 C 打通之前就对公司侧自动写 TB / 回归 / 修 bug / 波形工作流立项的理由。那些能力仍等 A 和 C 通了再单独立项。
 

@@ -1,6 +1,6 @@
 # 打包缺口与记忆召回（B1 / B2）
 
-本文记录线 B 的两项质量债：让一期漏掉的 testplan / ToO / vseq 更容易进入默认 20K 检索桶（B1），以及记忆检索的简单词干和 Controller NACK 记忆项（B2）。预算规则不变：默认 32K 输入（约 20K 检索 / 6K 记忆 / 6K 说明），上限 64K，8K 输出预留。不会靠抬高默认预算来“填缺口”。每条打包结果仍带 path:start-end 引用。
+本文记录线 B 的两项质量债：让一期漏掉的 testplan / ToO / vseq 更容易进入默认 20K 检索桶（B1），以及记忆检索的简单词干和 Controller NACK 记忆项（B2）。预算规则不变：默认 32K 输入（约 20K 检索 / 6K 记忆 / 6K 说明），上限 64K，8K 输出预留。不会靠抬高默认预算来“填缺口”。每条打包结果仍带 path:start-end 引用。离线运行时模型现为 `qwen4-35b-A3B`，官方上下文 1M token；这 1M 不改变上述默认或上限。下文的前后对比数字是当时的打包测量，不是 `qwen3.8-27b` 或新模型的作答记录。
 
 操作说明与 C1 日志导入、以及样例日志上的失败分类和同类失败召回（C2 预备，不是 C2）见 [log-ingest.md](log-ingest.md)。验收口径仍以 [offline-deploy.md](offline-deploy.md) 为准。一次 20K 包不够时，用下面的分步取证再取一包，不要抬默认预算，也不要把无关切片硬塞进首包。
 
@@ -32,7 +32,7 @@ PYTHONPATH=src python3 -m ingest.cli --pack data/index/i2c_chunks.jsonl \
 
 词面匹配弱的切片（查询和正文几乎没有共同词）不会、也不应该被硬塞进原查询的首个 20K 包。分步取证保持首包不变，从首包里已经带引用的材料（以及可选的记忆命中）抽出跟进查询，再按同样的每包预算打包。后一包与首包去重，并留下取证轨迹（第 1 步查询和引用，第 2 步及之后的查询和引用）。
 
-跟进查询只使用首包证据里实际出现的词，例如交叉引用的寄存器名（`TIMEOUT_CTRL`、`CONTROLLER_HALT`）、首包标题里的新词（`TIMING0`）、以及规格正文里反复出现的短语（`stretch timeout`）。不会去改写原查询、抬检索预算，或把官方 256K 窗口填满。每一包、每一条仍然带 path:line（或 path:start-end）引用。
+跟进查询只使用首包证据里实际出现的词，例如交叉引用的寄存器名（`TIMEOUT_CTRL`、`CONTROLLER_HALT`）、首包标题里的新词（`TIMING0`）、以及规格正文里反复出现的短语（`stretch timeout`）。不会去改写原查询、抬检索预算，或把官方 1M 窗口填满。1M 不改变锁定的 32K 默认和 64K 上限。跟进包一次只送一个，绝不拼接。每一包、每一条仍然带 path:line（或 path:start-end）引用。
 
 ```bash
 cd /path/to/verif-assistant
