@@ -29,18 +29,160 @@ BUDGET_DENOM = 32
 DEFAULT_CANDIDATE_K = 128
 _ITEM_SEP = "\n\n"
 
+# --- Budget tiers (stage 1: resolution layer only) ---
+# Default behaviour is unchanged: no tier means the lookup numbers above and
+# the bare-budget 64K cap. Only an explicit debug tier may exceed 64K, and no
+# configuration may exceed the 128K hard top.
+HARD_MAX_INPUT_BUDGET = 128_000
+INSTRUCTION_BUDGET_FLOOR = 4_000
+DEFAULT_TIER = "lookup"
 
-def resolve_budgets(
-    input_budget: int = DEFAULT_INPUT_BUDGET,
+
+@dataclass(frozen=True)
+class TierSpec:
+    name: str
+    input_budget: int
+    retrieved_budget: int
+    memory_budget: int
+    instruction_budget: int
+    log_budget: int
+    output_reserve_tokens: int
+
+
+TIERS: dict[str, TierSpec] = {
+    "lookup": TierSpec("lookup", 32_000, 20_000, 6_000, 6_000, 0, 8_000),
+    "locate": TierSpec("locate", 64_000, 44_000, 10_000, 10_000, 0, 8_000),
+    "debug": TierSpec("debug", 128_000, 64_000, 16_000, 16_000, 32_000, 16_000),
+}
+_TIER_ORDER = {name: i for i, name in enumerate(TIERS)}
+
+
+@dataclass(frozen=True)
+class TierResolution:
+    """Effective budgets after tier, cap and override resolution.
+
+    ``tier_capped`` marks a downgrade to ``max_tier``; ``budget_clamped``
+    marks an explicit input budget above the effective cap. Neither is
+    silent: both surface in ``PackedContext.summary()``.
+    """
+
+    tier: str
+    requested_tier: str
+    input_budget: int
+    retrieved_budget: int
+    memory_budget: int
+    instruction_budget: int
+    log_budget: int
+    output_reserve_tokens: int
+    tier_capped: bool = False
+    budget_clamped: bool = False
+    requested_input_budget: int | None = None
+
+
+def _tier_spec(name: str) -> TierSpec:
+    try:
+        return TIERS[name]
+    except (KeyError, TypeError):
+        raise ValueError(
+            f"unknown budget tier: {name!r} (expected one of {sorted(TIERS)})"
+        ) from None
+
+
+def resolve_tier(
+    tier: str | None = None,
+    input_budget: int | None = None,
+    *,
+    max_tier: str | None = None,
     retrieved_budget: int | None = None,
     memory_budget: int | None = None,
     instruction_budget: int | None = None,
-) -> tuple[int, int, int, int]:
-    """Return (input_budget, retrieved, memory, instruction) after the 64K cap.
+    log_budget: int | None = None,
+) -> TierResolution:
+    """Resolve a tier (default lookup) plus optional budget/bucket overrides.
 
-    Un-overridden buckets scale with the input budget (20/6/6 of 32). The 8K
-    output reserve is not part of these numbers and must not be consumed here.
+    - No tier and no budget: lookup defaults, identical to today.
+    - Tier only: the tier table.
+    - Tier plus budget: budget caps the total; buckets scale by tier ratios
+      with the instruction floor. A budget above the tier total is clamped
+      to the tier total and marked, never silently honoured.
+    - ``max_tier`` caps the effective tier (site ceiling); a higher request
+      downgrades and is marked ``tier_capped`` instead of erroring.
+    - The 128K hard top cannot be exceeded by any combination.
     """
+    requested = tier if tier is not None else DEFAULT_TIER
+    spec = _tier_spec(requested)
+    tier_capped = False
+    if max_tier is not None:
+        cap_spec = _tier_spec(max_tier)
+        if _TIER_ORDER[spec.name] > _TIER_ORDER[cap_spec.name]:
+            spec = cap_spec
+            tier_capped = True
+    if input_budget is not None and input_budget < 1:
+        raise ValueError("input_budget must be positive")
+    budget_clamped = False
+    total = spec.input_budget
+    if input_budget is not None:
+        if input_budget > spec.input_budget:
+            budget_clamped = True
+        total = min(input_budget, spec.input_budget, HARD_MAX_INPUT_BUDGET)
+    if total == spec.input_budget:
+        retrieved, memory, instruction, log = (
+            spec.retrieved_budget, spec.memory_budget,
+            spec.instruction_budget, spec.log_budget,
+        )
+    else:
+        scale = total / spec.input_budget
+        memory = int(spec.memory_budget * scale)
+        log = int(spec.log_budget * scale)
+        instruction = max(int(spec.instruction_budget * scale),
+                          min(INSTRUCTION_BUDGET_FLOOR, total))
+        retrieved = max(total - memory - instruction - log, 0)
+    if memory_budget is not None:
+        memory = memory_budget
+    if instruction_budget is not None:
+        instruction = instruction_budget
+    if log_budget is not None:
+        log = log_budget
+    if retrieved_budget is not None:
+        retrieved = retrieved_budget
+    elif any(v is not None for v in (memory_budget, instruction_budget, log_budget)):
+        retrieved = max(total - memory - instruction - log, 0)
+    return TierResolution(
+        tier=spec.name, requested_tier=requested, input_budget=total,
+        retrieved_budget=retrieved, memory_budget=memory,
+        instruction_budget=instruction, log_budget=log,
+        output_reserve_tokens=spec.output_reserve_tokens,
+        tier_capped=tier_capped, budget_clamped=budget_clamped,
+        requested_input_budget=input_budget,
+    )
+
+
+def resolve_budgets(
+    input_budget: int | None = None,
+    retrieved_budget: int | None = None,
+    memory_budget: int | None = None,
+    instruction_budget: int | None = None,
+    *,
+    tier: str | None = None,
+    max_tier: str | None = None,
+) -> tuple[int, int, int, int]:
+    """Return (input_budget, retrieved, memory, instruction).
+
+    Without ``tier`` this is the legacy path, unchanged: default 32K,
+    bare budgets capped at 64K, un-overridden buckets scale 20/6/6 of 32.
+    With ``tier`` the tier table applies (only debug may exceed 64K);
+    use ``resolve_tier`` when the log bucket or clamp/cap markers matter.
+    The output reserve is not part of these numbers.
+    """
+    if tier is not None or max_tier is not None:
+        r = resolve_tier(
+            tier, input_budget, max_tier=max_tier,
+            retrieved_budget=retrieved_budget, memory_budget=memory_budget,
+            instruction_budget=instruction_budget,
+        )
+        return r.input_budget, r.retrieved_budget, r.memory_budget, r.instruction_budget
+    if input_budget is None:
+        input_budget = DEFAULT_INPUT_BUDGET
     if input_budget > MAX_INPUT_BUDGET:
         input_budget = MAX_INPUT_BUDGET
     if input_budget < 1:
@@ -183,6 +325,12 @@ class PackedContext:
     dropped_memory: list[DroppedMemory] = field(default_factory=list)
     memory_by_type: dict[str, dict[str, int]] = field(default_factory=dict)
     memory_text: str = ""
+    tier: str = DEFAULT_TIER
+    requested_tier: str = DEFAULT_TIER
+    tier_capped: bool = False
+    budget_clamped: bool = False
+    requested_input_budget: int | None = None
+    reserved_log_tokens: int = 0
 
     def summary(self) -> dict[str, Any]:
         return {
@@ -204,6 +352,12 @@ class PackedContext:
             "dropped_memory": len(self.dropped_memory),
             "memory_by_type": self.memory_by_type,
             "dropped_memory_items": [asdict(d) for d in self.dropped_memory],
+            "tier": self.tier,
+            "requested_tier": self.requested_tier,
+            "tier_capped": self.tier_capped,
+            "budget_clamped": self.budget_clamped,
+            "requested_input_budget": self.requested_input_budget,
+            "reserved_log_tokens": self.reserved_log_tokens,
         }
 
     def to_record(self) -> dict[str, Any]:
@@ -220,10 +374,12 @@ def pack_context(
     query: str = "",
     *,
     chunks: Iterable[Chunk | str] | None = None,
-    input_budget: int = DEFAULT_INPUT_BUDGET,
+    input_budget: int | None = None,
     retrieved_budget: int | None = None,
     memory_budget: int | None = None,
     instruction_budget: int | None = None,
+    tier: str | None = None,
+    max_tier: str | None = None,
     candidate_k: int = DEFAULT_CANDIDATE_K,
     diversify_types: bool = True,
     memory_store: MemoryStore | None = None,
@@ -238,12 +394,34 @@ def pack_context(
     if not query and chunks is None:
         raise ValueError("pack_context requires a query or an explicit chunk list")
 
-    input_budget, retrieved_cap, memory_cap, instruction_cap = resolve_budgets(
-        input_budget,
-        retrieved_budget=retrieved_budget,
-        memory_budget=memory_budget,
-        instruction_budget=instruction_budget,
-    )
+    if tier is not None or max_tier is not None:
+        resolution = resolve_tier(
+            tier, input_budget, max_tier=max_tier,
+            retrieved_budget=retrieved_budget, memory_budget=memory_budget,
+            instruction_budget=instruction_budget,
+        )
+    else:
+        # Legacy bare-budget path: same numbers as before, but a clamp above
+        # 64K is now marked in the summary instead of silent.
+        requested = input_budget
+        total, retrieved_cap, memory_cap, instruction_cap = resolve_budgets(
+            input_budget,
+            retrieved_budget=retrieved_budget,
+            memory_budget=memory_budget,
+            instruction_budget=instruction_budget,
+        )
+        resolution = TierResolution(
+            tier=DEFAULT_TIER, requested_tier=DEFAULT_TIER,
+            input_budget=total, retrieved_budget=retrieved_cap,
+            memory_budget=memory_cap, instruction_budget=instruction_cap,
+            log_budget=0, output_reserve_tokens=OUTPUT_RESERVE_TOKENS,
+            budget_clamped=requested is not None and requested > MAX_INPUT_BUDGET,
+            requested_input_budget=requested,
+        )
+    input_budget = resolution.input_budget
+    retrieved_cap = resolution.retrieved_budget
+    memory_cap = resolution.memory_budget
+    instruction_cap = resolution.instruction_budget
 
     candidates, dropped = _resolve_candidates(store, query, chunks, candidate_k)
     if diversify_types and (query or not chunks):
@@ -308,7 +486,7 @@ def pack_context(
         reserved_memory_tokens=memory_cap,
         reserved_instruction_tokens=instruction_cap,
         input_budget=input_budget,
-        output_reserve_tokens=OUTPUT_RESERVE_TOKENS,
+        output_reserve_tokens=resolution.output_reserve_tokens,
         dropped=dropped,
         by_source_type=dict(by_type),
         text=packed_text,
@@ -318,4 +496,10 @@ def pack_context(
         dropped_memory=dropped_memory,
         memory_by_type=memory_by_type,
         memory_text=memory_text,
+        tier=resolution.tier,
+        requested_tier=resolution.requested_tier,
+        tier_capped=resolution.tier_capped,
+        budget_clamped=resolution.budget_clamped,
+        requested_input_budget=resolution.requested_input_budget,
+        reserved_log_tokens=resolution.log_budget,
     )
