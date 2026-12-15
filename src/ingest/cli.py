@@ -16,7 +16,7 @@ from .memory import (
     seed_sample_memory,
 )
 from .testplan import chunk_testplan
-from .pack import DEFAULT_CANDIDATE_K, DEFAULT_INPUT_BUDGET, MAX_INPUT_BUDGET, pack_context
+from .pack import DEFAULT_CANDIDATE_K, DEFAULT_INPUT_BUDGET, MAX_INPUT_BUDGET, TIERS, pack_context
 from .stepwise import DEFAULT_MAX_FOLLOWUPS, pack_context_stepwise
 from .store import ChunkStore
 from .systemverilog import chunk_systemverilog
@@ -352,10 +352,18 @@ def main() -> None:
     )
     parser.add_argument("--pack", type=Path, help="Pack retrieved context from an existing JSONL index")
     parser.add_argument(
+        "--tier",
+        choices=sorted(TIERS),
+        default=None,
+        help="Budget tier: lookup 32K (default), locate 64K, debug 128K "
+        "(only debug may exceed the bare-budget 64K cap)",
+    )
+    parser.add_argument(
         "--budget",
         type=int,
-        default=DEFAULT_INPUT_BUDGET,
-        help=f"Total model input budget (default {DEFAULT_INPUT_BUDGET}, max {MAX_INPUT_BUDGET})",
+        default=None,
+        help=f"Total model input budget (default {DEFAULT_INPUT_BUDGET} without --tier; "
+        f"bare budget max {MAX_INPUT_BUDGET}, with --tier it caps the tier total)",
     )
     parser.add_argument("--retrieved-budget", type=int, default=None, help="Override retrieved-material bucket")
     parser.add_argument("--memory-budget", type=int, default=None, help="Override reserved verification-memory bucket")
@@ -497,6 +505,7 @@ def main() -> None:
                 retrieved_budget=args.retrieved_budget,
                 memory_budget=args.memory_budget,
                 instruction_budget=args.instruction_budget,
+                tier=args.tier,
                 candidate_k=args.k if args.k is not None else DEFAULT_CANDIDATE_K,
                 memory_store=_resolve_pack_memory(args),
                 memory_k=args.memory_k,
@@ -512,6 +521,7 @@ def main() -> None:
             retrieved_budget=args.retrieved_budget,
             memory_budget=args.memory_budget,
             instruction_budget=args.instruction_budget,
+            tier=args.tier,
             candidate_k=args.k if args.k is not None else DEFAULT_CANDIDATE_K,
             memory_store=_resolve_pack_memory(args),
             memory_k=args.memory_k,
