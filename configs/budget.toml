@@ -1,0 +1,15 @@
+# Budget tier configuration (docs/budget-tiers-design.md, stage 2).
+#
+# Priority, low to high: code defaults < this file < environment
+# (VERIF_BUDGET_TIER / VERIF_BUDGET_MAX_TIER) < CLI --tier.
+# Only tier names are configurable; bucket ratios are not exposed.
+# The 128K hard top lives in code and cannot be raised here.
+#
+# Both fields are commented out on purpose: with no configuration the
+# behaviour is exactly the legacy default (lookup 32K, bare --budget
+# capped at 64K). Uncomment to set the team-wide setting; site differences
+# belong in the environment variables, not in edits to this file.
+
+# default_tier = "lookup"   # lookup | locate | debug
+# max_tier = "debug"        # site ceiling; higher requests downgrade
+                            # and are marked tier_capped, not rejected
