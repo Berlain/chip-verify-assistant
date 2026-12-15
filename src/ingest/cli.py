@@ -16,6 +16,7 @@ from .memory import (
     seed_sample_memory,
 )
 from .testplan import chunk_testplan
+from .budget_config import BudgetConfigError, resolve_budget_config
 from .pack import DEFAULT_CANDIDATE_K, DEFAULT_INPUT_BUDGET, MAX_INPUT_BUDGET, TIERS, pack_context
 from .stepwise import DEFAULT_MAX_FOLLOWUPS, pack_context_stepwise
 from .store import ChunkStore
@@ -356,7 +357,8 @@ def main() -> None:
         choices=sorted(TIERS),
         default=None,
         help="Budget tier: lookup 32K (default), locate 64K, debug 128K "
-        "(only debug may exceed the bare-budget 64K cap)",
+        "(only debug may exceed the bare-budget 64K cap; overrides "
+        "VERIF_BUDGET_TIER and configs/budget.toml)",
     )
     parser.add_argument(
         "--budget",
@@ -493,6 +495,10 @@ def main() -> None:
         if not args.query and not explicit:
             parser.error("--pack requires --query or --chunks")
         store = ChunkStore.load(args.pack)
+        try:
+            budget_cfg = resolve_budget_config(args.tier)
+        except BudgetConfigError as exc:
+            parser.error(str(exc))
         if args.stepwise:
             if not args.query:
                 parser.error("--stepwise requires --query")
@@ -505,7 +511,8 @@ def main() -> None:
                 retrieved_budget=args.retrieved_budget,
                 memory_budget=args.memory_budget,
                 instruction_budget=args.instruction_budget,
-                tier=args.tier,
+                tier=budget_cfg.tier,
+                max_tier=budget_cfg.max_tier,
                 candidate_k=args.k if args.k is not None else DEFAULT_CANDIDATE_K,
                 memory_store=_resolve_pack_memory(args),
                 memory_k=args.memory_k,
@@ -521,7 +528,8 @@ def main() -> None:
             retrieved_budget=args.retrieved_budget,
             memory_budget=args.memory_budget,
             instruction_budget=args.instruction_budget,
-            tier=args.tier,
+            tier=budget_cfg.tier,
+            max_tier=budget_cfg.max_tier,
             candidate_k=args.k if args.k is not None else DEFAULT_CANDIDATE_K,
             memory_store=_resolve_pack_memory(args),
             memory_k=args.memory_k,

@@ -29,6 +29,8 @@ PYTHONPATH=src python3 -m ingest.cli data/opentitan/hw/ip/i2c \
 
 默认输入预算 32K tokens，按约 20K 检索材料 / 6K 验证记忆 / 6K 系统与任务说明划分。`--budget 64000` 会按同一比例放大三个桶（也可用 `--retrieved-budget` 等单独覆盖）。上限 64K。另有 8K 留给模型输出，打包器不会占用。`qwen4-35b-A3B` 的官方上下文是 1M token，这不改变默认 32K，也不改变 64K 上限。不要把材料填进这 1M。分步跟进包一次只送一个，绝不拼接。
 
+预算分档（见 `docs/budget-tiers-design.md`）：`lookup` 32K 为默认档，`locate` 64K，`debug` 128K（唯一可突破裸 `--budget` 64K 上限的档位，须显式 `--tier debug`；任何配置下单请求输入硬顶 128K）。配置优先级：代码默认 < `configs/budget.toml`（只含 `default_tier` / `max_tier`，不暴露分桶比例）< 环境变量 `VERIF_BUDGET_TIER` / `VERIF_BUDGET_MAX_TIER` < CLI `--tier`。申请档位超过 `max_tier` 时降档执行并在 summary 标注 `tier_capped`，不中断任务；非法档位名或配置文件字段会直接报错。无任何配置时行为与分档前完全一致。
+
 ```bash
 cd /path/to/verif-assistant
 PYTHONPATH=src python3 -m ingest.cli \
