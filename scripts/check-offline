@@ -172,6 +172,12 @@ def established_public_connections() -> list[str]:
     return public
 
 
+def _repo_src():
+    from pathlib import Path
+
+    return Path(__file__).resolve().parents[1] / "src"
+
+
 def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__.split("\n\n", 1)[0])
     parser.add_argument(
@@ -193,6 +199,22 @@ def main() -> int:
 
     failed = False
     print("offline check (no secrets printed)")
+
+    # Budget tier configuration (stage 2): validate env/file tier names and
+    # report the effective default/max tier. Tier names only, no paths or
+    # other environment values.
+    sys.path.insert(0, str(_repo_src()))
+    try:
+        from ingest.budget_config import check_budget_config
+    except Exception as exc:  # import failure is a config failure, not a pass
+        print(f"FAIL  budget config: cannot load ingest.budget_config ({exc})")
+        failed = True
+    else:
+        budget_ok, budget_lines = check_budget_config()
+        for line in budget_lines:
+            print(line)
+        if not budget_ok:
+            failed = True
     print(f"cwd={os.getcwd()}")
 
     url = (args.url or os.environ.get("QWEN_BASE_URL", "")).strip()
