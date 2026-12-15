@@ -42,6 +42,8 @@ No Python MCP SDK is required (stdlib only). There is nothing to `pip install` f
 
 Locked budget: default 32K input (~20K retrieved, 6K memory, 6K instructions), cap 64K, 8K reserved for model output, citations on every packed item. The official 1M context of qwen4-35b-A3B does not change that default or that cap. Do not fill the 1M window. Stepwise follow-up packs are sent one at a time and are never concatenated.
 
+Budget tiers (stage 2 configuration; MCP `tier` parameter lands in stage 3): `lookup` 32K is the default, `locate` 64K, `debug` 128K is the only tier above the bare-budget 64K cap and must be requested explicitly, and 128K is a hard top no configuration can raise. Configuration priority is code defaults < `configs/budget.toml` (`default_tier` / `max_tier` only, bucket ratios are not exposed) < `VERIF_BUDGET_TIER` / `VERIF_BUDGET_MAX_TIER` environment variables < CLI `--tier`. Requests above `max_tier` downgrade and are marked `tier_capped` in the pack summary instead of failing; invalid tier names or config fields are errors. With no configuration, behaviour is unchanged.
+
 ## Claude Code
 
 A project-scoped `.mcp.json` already lives at the repo root. If you start Claude Code in this directory, it should offer a `verif-assistant` stdio server that runs `./scripts/verif-mcp`.
