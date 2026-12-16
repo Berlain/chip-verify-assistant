@@ -8,7 +8,6 @@ import traceback
 from typing import Any, Callable
 
 from . import __version__
-from ingest.pack import DEFAULT_INPUT_BUDGET
 
 from .tools import VerifTools
 
@@ -25,15 +24,27 @@ def _tool_schemas() -> list[dict[str, Any]]:
         {
             "name": "get_budget",
             "description": (
-                "Return the locked input-budget split (default 32K: ~20K retrieved, "
-                "6K verification memory, 6K instructions; cap 64K). 8K is reserved "
-                "for model output and is not consumed by packing. This server does "
+                "Return the budget-tier table (lookup 32K default, locate 64K, "
+                "debug 128K hard top), the effective default tier and max_tier "
+                "ceiling, and the bucket split for the requested tier. The "
+                "output reserve is not consumed by packing. This server does "
                 "not call a model."
             ),
             "inputSchema": {
                 "type": "object",
                 "properties": {
-                    "input_budget": {"type": "integer", "default": 32000},
+                    "input_budget": {"type": "integer"},
+                    "tier": {
+                        "type": "string",
+                        "enum": ["lookup", "locate", "debug"],
+                        "description": (
+                            "Budget tier: lookup 32K (default), locate 64K, "
+                            "debug 128K (only tier above the bare-budget 64K "
+                            "cap). Omit to use configs/budget.toml / "
+                            "VERIF_BUDGET_TIER; a site max_tier ceiling "
+                            "downgrades and marks tier_capped."
+                        ),
+                    },
                     "retrieved_budget": {"type": "integer"},
                     "memory_budget": {"type": "integer"},
                     "instruction_budget": {"type": "integer"},
@@ -58,9 +69,10 @@ def _tool_schemas() -> list[dict[str, Any]]:
         {
             "name": "pack_context",
             "description": (
-                "Retrieve and pack cited context for a query into the locked token budget "
-                "(default 32K input: ~20K retrieved, 6K memory if the store exists, 6K "
-                "instructions reserved for the harness). Returns packed text, citations, "
+                "Retrieve and pack cited context for a query into a budget tier "
+                "(lookup 32K default: ~20K retrieved, 6K memory if the store exists, "
+                "6K instructions reserved for the harness; locate 64K; debug 128K). "
+                "Returns packed text, citations, tier markers, and assembly_order, "
                 "and token stats. Does not call a model; the harness should send the "
                 "packed context to local qwen4-35b-A3B. When VERIF_PACK_DIR is set, the "
                 "pack text is written to wrapped workspace files and the tool result "
@@ -72,7 +84,18 @@ def _tool_schemas() -> list[dict[str, Any]]:
                 "type": "object",
                 "properties": {
                     "query": {"type": "string"},
-                    "input_budget": {"type": "integer", "default": 32000},
+                    "input_budget": {"type": "integer"},
+                    "tier": {
+                        "type": "string",
+                        "enum": ["lookup", "locate", "debug"],
+                        "description": (
+                            "Budget tier: lookup 32K (default), locate 64K, "
+                            "debug 128K (only tier above the bare-budget 64K "
+                            "cap). Omit to use configs/budget.toml / "
+                            "VERIF_BUDGET_TIER; a site max_tier ceiling "
+                            "downgrades and marks tier_capped."
+                        ),
+                    },
                     "k": {"type": "integer", "default": 128, "minimum": 1},
                     "include_memory": {"type": "boolean", "default": True},
                     "retrieved_budget": {"type": "integer"},
@@ -97,7 +120,18 @@ def _tool_schemas() -> list[dict[str, Any]]:
                 "type": "object",
                 "properties": {
                     "query": {"type": "string"},
-                    "input_budget": {"type": "integer", "default": 32000},
+                    "input_budget": {"type": "integer"},
+                    "tier": {
+                        "type": "string",
+                        "enum": ["lookup", "locate", "debug"],
+                        "description": (
+                            "Budget tier: lookup 32K (default), locate 64K, "
+                            "debug 128K (only tier above the bare-budget 64K "
+                            "cap). Omit to use configs/budget.toml / "
+                            "VERIF_BUDGET_TIER; a site max_tier ceiling "
+                            "downgrades and marks tier_capped."
+                        ),
+                    },
                     "k": {"type": "integer", "default": 128, "minimum": 1},
                     "include_memory": {"type": "boolean", "default": True},
                     "retrieved_budget": {"type": "integer"},
@@ -272,7 +306,8 @@ def _result(req_id: Any, result: Any) -> dict[str, Any]:
 def bind_tools(svc: VerifTools) -> dict[str, ToolHandler]:
     return {
         "get_budget": lambda args: svc.get_budget(
-            input_budget=int(args["input_budget"]) if "input_budget" in args else DEFAULT_INPUT_BUDGET,
+            input_budget=int(args["input_budget"]) if "input_budget" in args else None,
+            tier=args.get("tier"),
             retrieved_budget=args.get("retrieved_budget"),
             memory_budget=args.get("memory_budget"),
             instruction_budget=args.get("instruction_budget"),
@@ -283,7 +318,8 @@ def bind_tools(svc: VerifTools) -> dict[str, ToolHandler]:
         ),
         "pack_context": lambda args: svc.pack_context(
             query=args.get("query", ""),
-            input_budget=int(args["input_budget"]) if "input_budget" in args else DEFAULT_INPUT_BUDGET,
+            input_budget=int(args["input_budget"]) if "input_budget" in args else None,
+            tier=args.get("tier"),
             k=int(args["k"]) if "k" in args else 128,
             include_memory=bool(args.get("include_memory", True)),
             retrieved_budget=args.get("retrieved_budget"),
@@ -293,7 +329,8 @@ def bind_tools(svc: VerifTools) -> dict[str, ToolHandler]:
         ),
         "pack_context_stepwise": lambda args: svc.pack_context_stepwise(
             query=args.get("query", ""),
-            input_budget=int(args["input_budget"]) if "input_budget" in args else DEFAULT_INPUT_BUDGET,
+            input_budget=int(args["input_budget"]) if "input_budget" in args else None,
+            tier=args.get("tier"),
             k=int(args["k"]) if "k" in args else 128,
             include_memory=bool(args.get("include_memory", True)),
             retrieved_budget=args.get("retrieved_budget"),

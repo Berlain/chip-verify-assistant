@@ -7,18 +7,21 @@ from typing import Any
 
 from ingest.logs import LOG_KINDS, classify_parsed_log, ingest_log, parse_log, search_similar_failures
 from ingest.memory import MEMORY_TYPES, MemoryStore
+from ingest.budget_config import BudgetConfig, resolve_budget_config
 from ingest.pack import (
     DEFAULT_CANDIDATE_K,
-    DEFAULT_INPUT_BUDGET,
+    HARD_MAX_INPUT_BUDGET,
     MAX_INPUT_BUDGET,
     OUTPUT_RESERVE_TOKENS,
+    TIERS,
     pack_context,
     resolve_budgets,
+    resolve_tier,
 )
 from ingest.stepwise import DEFAULT_MAX_FOLLOWUPS, pack_context_stepwise
 from ingest.store import ChunkStore
 
-from .pack_export import export_pack
+from .pack_export import ASSEMBLY_ORDER, export_pack
 from .paths import index_path, memory_path, project_root
 
 
@@ -92,33 +95,99 @@ class VerifTools:
     def _memory_store(self) -> MemoryStore:
         return MemoryStore.load(self.memory)
 
+    def _budget_config(self, tier: str | None = None) -> BudgetConfig:
+        """Stage 2 config layers with the MCP parameter on top.
+
+        Priority: code default < configs/budget.toml < VERIF_BUDGET_TIER /
+        VERIF_BUDGET_MAX_TIER < this call's ``tier``. Invalid tier names or
+        config values raise BudgetConfigError naming the field. A tier above
+        max_tier is downgraded by resolve_tier and marked tier_capped.
+        """
+        return resolve_budget_config(tier, parameter_name="tier")
+
     def get_budget(
         self,
-        input_budget: int = DEFAULT_INPUT_BUDGET,
+        input_budget: int | None = None,
         retrieved_budget: int | None = None,
         memory_budget: int | None = None,
         instruction_budget: int | None = None,
+        tier: str | None = None,
     ) -> dict[str, Any]:
-        input_budget, retrieved, memory, instruction = resolve_budgets(
-            input_budget,
-            retrieved_budget=retrieved_budget,
-            memory_budget=memory_budget,
-            instruction_budget=instruction_budget,
-        )
+        cfg = self._budget_config(tier)
+        if cfg.tier is not None or cfg.max_tier is not None:
+            r = resolve_tier(
+                cfg.tier, input_budget, max_tier=cfg.max_tier,
+                retrieved_budget=retrieved_budget,
+                memory_budget=memory_budget,
+                instruction_budget=instruction_budget,
+            )
+            input_budget = r.input_budget
+            retrieved, memory, instruction = (
+                r.retrieved_budget, r.memory_budget, r.instruction_budget)
+            effective_tier, requested_tier = r.tier, r.requested_tier
+            tier_capped, budget_clamped = r.tier_capped, r.budget_clamped
+            log_budget, output_reserve = r.log_budget, r.output_reserve_tokens
+        else:
+            # Legacy bare-budget path, unchanged numbers (32K default,
+            # 64K cap, 20/6/6 split) when nothing is configured.
+            requested_budget = input_budget
+            input_budget, retrieved, memory, instruction = resolve_budgets(
+                input_budget,
+                retrieved_budget=retrieved_budget,
+                memory_budget=memory_budget,
+                instruction_budget=instruction_budget,
+            )
+            effective_tier = requested_tier = cfg.default_tier
+            tier_capped = False
+            budget_clamped = (
+                requested_budget is not None
+                and requested_budget > MAX_INPUT_BUDGET)
+            log_budget, output_reserve = 0, OUTPUT_RESERVE_TOKENS
         return {
             "input_budget": input_budget,
             "retrieved_budget": retrieved,
             "memory_budget": memory,
             "instruction_budget": instruction,
-            "output_reserve_tokens": OUTPUT_RESERVE_TOKENS,
+            "output_reserve_tokens": output_reserve,
             "max_input_budget": MAX_INPUT_BUDGET,
+            "hard_max_input_budget": HARD_MAX_INPUT_BUDGET,
+            "tier": effective_tier,
+            "requested_tier": requested_tier,
+            "tier_capped": tier_capped,
+            "budget_clamped": budget_clamped,
+            "log_budget": log_budget,
+            "default_tier": cfg.default_tier,
+            "max_tier": cfg.max_tier,
+            "tier_source": cfg.tier_source,
+            "max_tier_source": cfg.max_tier_source,
+            "tiers": {
+                name: {
+                    "input_budget": spec.input_budget,
+                    "retrieved_budget": spec.retrieved_budget,
+                    "memory_budget": spec.memory_budget,
+                    "instruction_budget": spec.instruction_budget,
+                    "log_budget": spec.log_budget,
+                    "output_reserve_tokens": spec.output_reserve_tokens,
+                }
+                for name, spec in TIERS.items()
+            },
+            "assembly_order": list(ASSEMBLY_ORDER),
             "notes": (
-                "Default split is ~20K retrieved / 6K memory / 6K instructions at 32K input. "
-                "The 8K output reserve is not consumed by packing. "
-                "qwen4-35b-A3B's official 1M context does not change the locked 32K default or 64K cap. "
-                "Do not fill that 1M window. Stepwise follow-up packs are sent one at a time and never concatenated. "
-                "This service does not call a model; the harness should send packed context plus "
-                "its own instructions (within the instruction bucket) to local qwen4-35b-A3B."
+                "Budget tiers: lookup 32K (default, ~20K retrieved / 6K memory / "
+                "6K instructions), locate 64K, debug 128K (the only tier above "
+                "the bare-budget 64K cap; request it explicitly with tier). "
+                "128K is a hard top no configuration can raise. Priority: code "
+                "default < configs/budget.toml < VERIF_BUDGET_TIER / "
+                "VERIF_BUDGET_MAX_TIER < the tier parameter; a request above "
+                "max_tier downgrades and is marked tier_capped. The output "
+                "reserve is not consumed by packing. qwen4-35b-A3B's official "
+                "1M context does not change these budgets; do not fill that "
+                "window. Stepwise follow-up packs are sent one at a time and "
+                "never concatenated. Assemble messages stable-prefix first "
+                "(see assembly_order) so vLLM prefix caching can reuse the "
+                "prefix. This service does not call a model; the harness "
+                "should send packed context plus its own instructions (within "
+                "the instruction bucket) to local qwen4-35b-A3B."
             ),
             "index": str(self.index),
             "memory": str(self.memory),
@@ -142,23 +211,27 @@ class VerifTools:
     def pack_context(
         self,
         query: str,
-        input_budget: int = DEFAULT_INPUT_BUDGET,
+        input_budget: int | None = None,
         k: int = DEFAULT_CANDIDATE_K,
         include_memory: bool = True,
         retrieved_budget: int | None = None,
         memory_budget: int | None = None,
         instruction_budget: int | None = None,
         include_text: bool = True,
+        tier: str | None = None,
     ) -> dict[str, Any]:
         if not (query or "").strip():
             raise ValueError("query is required")
+        cfg = self._budget_config(tier)
         mem_store = None
         if include_memory and self.memory.is_file():
             mem_store = self._memory_store()
         result = pack_context(
             self._chunk_store(),
             query=query,
-            input_budget=int(input_budget) if input_budget is not None else DEFAULT_INPUT_BUDGET,
+            input_budget=int(input_budget) if input_budget is not None else None,
+            tier=cfg.tier,
+            max_tier=cfg.max_tier,
             retrieved_budget=retrieved_budget,
             memory_budget=memory_budget,
             instruction_budget=instruction_budget,
@@ -185,6 +258,13 @@ class VerifTools:
             "retrieved_citations": [_cite_chunk(item) for item in result.items],
             "memory_citations": [_cite_memory(item) for item in result.memory_items],
             "memory_attached": mem_store is not None,
+            "tier": result.tier,
+            "requested_tier": result.requested_tier,
+            "tier_capped": result.tier_capped,
+            "budget_clamped": result.budget_clamped,
+            "requested_input_budget": result.requested_input_budget,
+            "reserved_log_tokens": result.reserved_log_tokens,
+            "assembly_order": list(ASSEMBLY_ORDER),
         }
         if include_text:
             exported = export_pack(
@@ -204,7 +284,7 @@ class VerifTools:
     def pack_context_stepwise(
         self,
         query: str,
-        input_budget: int = DEFAULT_INPUT_BUDGET,
+        input_budget: int | None = None,
         k: int = DEFAULT_CANDIDATE_K,
         include_memory: bool = True,
         retrieved_budget: int | None = None,
@@ -212,16 +292,20 @@ class VerifTools:
         instruction_budget: int | None = None,
         include_text: bool = True,
         max_followups: int = DEFAULT_MAX_FOLLOWUPS,
+        tier: str | None = None,
     ) -> dict[str, Any]:
         if not (query or "").strip():
             raise ValueError("query is required")
+        cfg = self._budget_config(tier)
         mem_store = None
         if include_memory and self.memory.is_file():
             mem_store = self._memory_store()
         result = pack_context_stepwise(
             self._chunk_store(),
             query=query,
-            input_budget=int(input_budget) if input_budget is not None else DEFAULT_INPUT_BUDGET,
+            input_budget=int(input_budget) if input_budget is not None else None,
+            tier=cfg.tier,
+            max_tier=cfg.max_tier,
             retrieved_budget=retrieved_budget,
             memory_budget=memory_budget,
             instruction_budget=instruction_budget,
@@ -231,6 +315,14 @@ class VerifTools:
         )
         out = result.summary()
         out["memory_attached"] = mem_store is not None
+        out["assembly_order"] = list(ASSEMBLY_ORDER)
+        first = result.first
+        out["tier"] = first.tier
+        out["requested_tier"] = first.requested_tier
+        out["tier_capped"] = first.tier_capped
+        out["budget_clamped"] = first.budget_clamped
+        out["requested_input_budget"] = first.requested_input_budget
+        out["reserved_log_tokens"] = first.reserved_log_tokens
         trail = []
         for step in result.steps:
             row = step.summary()

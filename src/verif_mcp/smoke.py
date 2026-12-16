@@ -96,6 +96,9 @@ def run() -> int:
         env["VERIF_ROOT"] = str(root)
         env["VERIF_INDEX"] = str(index)
         env["VERIF_MEMORY"] = str(smoke_memory)
+        # Deterministic budget behaviour regardless of the caller's shell.
+        for var in ("VERIF_BUDGET_TIER", "VERIF_BUDGET_MAX_TIER", "VERIF_BUDGET_CONFIG"):
+            env.pop(var, None)
 
         proc = subprocess.Popen(
             [sys.executable, "-m", "verif_mcp"],
@@ -127,6 +130,13 @@ def run() -> int:
             if missing:
                 raise SmokeError(f"tools/list missing {missing}; got {names}")
             print(f"tools: {', '.join(names)}")
+            schemas = {t["name"]: t for t in (listed.get("result") or {}).get("tools") or []}
+            for tool_name in ("pack_context", "pack_context_stepwise", "get_budget"):
+                props = ((schemas.get(tool_name) or {}).get("inputSchema") or {}).get("properties") or {}
+                tier_schema = props.get("tier") or {}
+                if tier_schema.get("enum") != ["lookup", "locate", "debug"]:
+                    raise SmokeError(f"{tool_name} tier parameter missing/wrong: {tier_schema}")
+            print("tier parameter present on pack_context/pack_context_stepwise/get_budget")
 
             search, err, raw = _call_tool(proc, "search_chunks", {"query": "target clock stretching", "k": 5}, 3)
             if err:
@@ -258,6 +268,41 @@ def run() -> int:
             print("pack_context recalled ingested sim log:")
             for item in mem_cites:
                 print(f"    - {item.get('memory_type', ''):<14}  {item['citation']}")
+
+            budget, err, raw = _call_tool(proc, "get_budget", {}, 10)
+            if err:
+                raise SmokeError(f"get_budget failed: {raw}")
+            tiers = budget.get("tiers") or {}
+            if set(tiers) != {"lookup", "locate", "debug"}:
+                raise SmokeError(f"get_budget tiers wrong: {tiers}")
+            if tiers["debug"]["input_budget"] != 128000 or budget.get("hard_max_input_budget") != 128000:
+                raise SmokeError(f"get_budget hard top wrong: {budget}")
+            if budget.get("default_tier") != "lookup" or budget.get("input_budget") != 32000:
+                raise SmokeError(f"get_budget default wrong: {budget}")
+            print(f"get_budget ok: default={budget['default_tier']} tiers={sorted(tiers)}")
+
+            debug_pack, err, raw = _call_tool(
+                proc, "pack_context",
+                {"query": "target clock stretching", "tier": "debug",
+                 "include_memory": True, "include_text": False}, 11)
+            if err:
+                raise SmokeError(f"pack_context tier=debug failed: {raw}")
+            if debug_pack.get("tier") != "debug" or debug_pack.get("input_budget") != 128000:
+                raise SmokeError(f"debug pack tier markers wrong: {debug_pack}")
+            if debug_pack.get("reserved_log_tokens") != 32000 or debug_pack.get("tier_capped"):
+                raise SmokeError(f"debug pack log reserve/cap wrong: {debug_pack}")
+            if debug_pack.get("assembly_order") != [
+                    "system_prompt", "verification_memory",
+                    "retrieved_context", "user_question"]:
+                raise SmokeError(f"assembly_order wrong: {debug_pack.get('assembly_order')}")
+            print("pack_context tier=debug ok: 128K, log reserve 32K, stable assembly order")
+
+            _, err, raw = _call_tool(
+                proc, "pack_context",
+                {"query": "target clock stretching", "tier": "huge"}, 12)
+            if not err or "tier" not in raw:
+                raise SmokeError(f"invalid tier should be rejected clearly: {raw}")
+            print(f"invalid tier rejected: {raw}")
 
             print("\nSMOKE TEST PASSED")
             return 0

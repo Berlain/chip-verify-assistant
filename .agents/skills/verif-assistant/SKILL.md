@@ -12,7 +12,7 @@ description: >-
 
 ## 锁定约束
 
-- 默认输入预算 32K：约 20K 检索、6K 验证记忆、6K 系统/任务说明；输出预留 8K；可配上限 64K。`qwen4-35b-A3B` 的官方上下文是 1M token，这不改变默认 32K，也不改变 64K 上限。不要填满这 1M，不要提高默认预算。任何放宽都要等 [offline-deploy.md](../../../docs/offline-deploy.md) 里计划中的对照实验。
+- 预算分档：`lookup` 32K（默认，约 20K 检索、6K 验证记忆、6K 系统/任务说明，输出预留 8K）、`locate` 64K、`debug` 128K（输出预留 16K，含 32K 日志桶预留，日志填充为后续阶段）。裸 `input_budget` 上限仍是 64K，突破必须显式传 `tier="debug"`；128K 是任何配置都不能突破的硬顶。`qwen4-35b-A3B` 的官方上下文是 1M token，这不改变这些预算。不要填满这 1M，不要无理由提高档位：查规格用 lookup，定位代码确需更多材料才申请 locate，调试失败日志才申请 debug。现场 `max_tier` 封顶时请求会降档并在结果里标 `tier_capped`，看到该标记要如实告知，不要重试绕过。
 - 每一条打包内容都必须带 `path:start-end` 引用。
 - 首包不够时用分步取证（`pack_context_stepwise` 或换一个更具体的 query 再 `pack_context`）。后续包**一次一个**送给模型，绝不拼接，也不要拼成一个更大的窗口。
 - 不要把漏掉的切片硬塞进无关的包。
@@ -24,7 +24,7 @@ description: >-
 2. 写一个短 query，用模块、关键字和信号/寄存器名，不要把整段题目当 query。例如：`quad SPI command segment SPEED Dual`。
 3. 调用 MCP 工具 `pack_context`（DeepSeek Harness 上通常是 `mcp__verif-assistant__pack_context`）：
    - 必填 `query`。
-   - 其余参数保持默认（`input_budget=32000`，`include_memory=true`，`include_text=true`）。
+   - 其余参数保持默认（不传 `tier` 即 lookup/现场配置默认档，`include_memory=true`，`include_text=true`）；确需大档时才传 `tier="locate"` 或 `tier="debug"`，不要用裸 `input_budget` 拉满。
    - 不要用 bash、文件系统工具或网络搜索去替代打包器。
    - 若工具结果含 `pack_files` / `pack_read_instructions`：这是**同一份首包**被写成工作区文件（避免宿主截断超长 JSON），不是新的检索。作答前必须用 read 读完列出的每一个文件；单次窗口不够时用 offset/limit 续读直到文件结束。不要再次调用 pack_context，不要把多个分步包拼进同一窗口。
 4. 检查返回：`packed_retrieved_tokens`、`packed_memory_tokens`、`packed_items`、`dropped_retrieved`、`retrieved_citations` / `memory_citations`。每条都应有引用。
@@ -79,19 +79,19 @@ description: >-
 ### 使用助手
 
 ```
-{{TITLE}}
-打包查询（query）：{{QUERY}}
-
-{{QUESTION}}
+======= PACKED VERIFICATION MEMORY =======
+{{memory_text}}
 
 ======= PACKED RETRIEVED CONTEXT =======
 {{retrieved_text}}
 
-======= PACKED VERIFICATION MEMORY =======
-{{memory_text}}
+{{TITLE}}
+打包查询（query）：{{QUERY}}
+
+{{QUESTION}}
 ```
 
-`retrieved_text` 和 `memory_text` 取自 `pack_context` 返回。记忆为空时仍保留该节，不要改写或补写记忆。
+组装顺序是稳定前缀在前（配合 vLLM prefix caching）：系统提示词 → 验证记忆 → 检索材料 → 用户问题最后。`retrieved_text` 和 `memory_text` 取自 `pack_context` 返回，内容与引用不改，只按此顺序拼接。记忆为空时仍保留该节，不要改写或补写记忆。若结果含 `pack_files`，文件已按此顺序列出。
 
 ### 无语料（对照）
 

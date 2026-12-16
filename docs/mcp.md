@@ -33,16 +33,18 @@ No Python MCP SDK is required (stdlib only). There is nothing to `pip install` f
 ## Tools
 
 - `search_chunks` — lexical search over the cited chunk index
-- `pack_context` — retrieve + pack to the locked budget; attaches memory when the store file exists
+- `pack_context` — retrieve + pack to a budget tier (`tier`: `lookup`/`locate`/`debug`, optional); attaches memory when the store file exists
 - `pack_context_stepwise` — first pack as above, then follow-up packs derived from cited first-pack evidence (same per-pack budgets; does not raise defaults or stuff the first pack)
 - `memory_search` / `memory_write` / `memory_list` — verification memory (waveforms such as FSDB/VPD/VCD are rejected)
 - `memory_ingest_log` — parse a VCS compile/sim log or Verdi-exported failure text into cited `tool_result` items
 - `memory_search_similar` — recall similar past failures by class/fingerprint (C2 preparation on sample logs; real-log C2 is an on-site calibration in the research network, see [offline-deploy.md](offline-deploy.md) section 4.3, and log bodies must not leave the intranet)
-- `get_budget` — show the 32K / 64K bucket split and the 8K output reserve
+- `get_budget` — show the three-tier table, the effective default tier / `max_tier` ceiling, the bucket split for the requested tier, and the output reserve
 
-Locked budget: default 32K input (~20K retrieved, 6K memory, 6K instructions), cap 64K, 8K reserved for model output, citations on every packed item. The official 1M context of qwen4-35b-A3B does not change that default or that cap. Do not fill the 1M window. Stepwise follow-up packs are sent one at a time and are never concatenated.
+Locked budget: default `lookup` 32K input (~20K retrieved, 6K memory, 6K instructions), bare `input_budget` cap 64K, output reserve not consumed by packing, citations on every packed item. The official 1M context of qwen4-35b-A3B does not change those budgets. Do not fill the 1M window. Stepwise follow-up packs are sent one at a time and are never concatenated.
 
-Budget tiers (stage 2 configuration; MCP `tier` parameter lands in stage 3): `lookup` 32K is the default, `locate` 64K, `debug` 128K is the only tier above the bare-budget 64K cap and must be requested explicitly, and 128K is a hard top no configuration can raise. Configuration priority is code defaults < `configs/budget.toml` (`default_tier` / `max_tier` only, bucket ratios are not exposed) < `VERIF_BUDGET_TIER` / `VERIF_BUDGET_MAX_TIER` environment variables < CLI `--tier`. Requests above `max_tier` downgrade and are marked `tier_capped` in the pack summary instead of failing; invalid tier names or config fields are errors. With no configuration, behaviour is unchanged.
+Budget tiers (stage 3 MCP exposure): `pack_context`, `pack_context_stepwise`, and `get_budget` accept an optional `tier` parameter (`lookup` 32K default, `locate` 64K, `debug` 128K). `debug` is the only tier above the bare-budget 64K cap and must be requested explicitly; 128K is a hard top no configuration can raise. Configuration priority is code defaults < `configs/budget.toml` (`default_tier` / `max_tier` only, bucket ratios are not exposed) < `VERIF_BUDGET_TIER` / `VERIF_BUDGET_MAX_TIER` environment variables < the MCP `tier` parameter (or CLI `--tier`). Requests above `max_tier` downgrade and are marked `tier_capped` in the result instead of failing; invalid tier names or config fields are errors naming the field. `get_budget` with no arguments returns the tier table plus the effective default/`max_tier`; with `tier` it returns that tier's bucket split. With no configuration and no `tier`, behaviour is unchanged. The debug log bucket (32K) is reserved and reported as `reserved_log_tokens` but not filled yet (stage 4).
+
+Assemble model messages stable-prefix first so vLLM prefix caching can reuse the prefix: system prompt, then verification memory (`memory_text`), then retrieved context (`retrieved_text`), with the user question last. Pack results carry this as `assembly_order`; when packs are exported to files, `pack_files` is listed in the same order. Pack contents and citations are unchanged, only the concatenation order is prescribed.
 
 ## Claude Code
 
@@ -91,4 +93,4 @@ cd /path/to/verif-assistant
 PYTHONPATH=src python3 -m verif_mcp.smoke
 ```
 
-This spawns the stdio server and calls `initialize`, `tools/list`, `search_chunks`, `pack_context` (`target clock stretching`), `memory_write` (a tiny conclusion), a rejected `.fsdb` `memory_write`, a rejected `.fsdb` `memory_ingest_log`, one sample-log `memory_ingest_log`, and a second `pack_context` (`i2c_target_stretch_timeout`) that must recall that log. `tools/list` must include `pack_context_stepwise` and `memory_ingest_log`; the smoke test does not call `pack_context_stepwise`, `memory_search_similar`, or `get_budget`. It uses a temporary copy of the memory store and does not call a model.
+This spawns the stdio server and calls `initialize`, `tools/list`, `search_chunks`, `pack_context` (`target clock stretching`), `memory_write` (a tiny conclusion), a rejected `.fsdb` `memory_write`, a rejected `.fsdb` `memory_ingest_log`, one sample-log `memory_ingest_log`, and a second `pack_context` (`i2c_target_stretch_timeout`) that must recall that log. `tools/list` must include `pack_context_stepwise`, `memory_ingest_log`, and the `tier` parameter on `pack_context` / `pack_context_stepwise` / `get_budget`; the smoke test also calls `get_budget`, packs once at `tier=debug`, and checks an invalid tier is rejected. It does not call `pack_context_stepwise` or `memory_search_similar`. It uses a temporary copy of the memory store and does not call a model.
