@@ -305,6 +305,8 @@ def _tool_schemas() -> list[dict[str, Any]]:
                     "tier": {"type": "string", "enum": ["lookup", "locate", "debug"], "default": "lookup"},
                     "task_id": {"type": "string"},
                     "next_step": {"type": "string"},
+                    "tried": {"description": "Object {approach, result}, array of them, or plain text. Send an object, not a JSON-encoded string (the server tolerates a JSON string and parses it). Example: {\"approach\": \"raise timeout\", \"result\": \"fail\"}"},
+                    "rejected": {"description": "Object {approach, reason}, array of them, or plain text. Example: {\"approach\": \"disable stretch\", \"reason\": \"spec forbids\"}"},
                 },
                 "required": ["goal"],
             },
@@ -332,10 +334,14 @@ def _tool_schemas() -> list[dict[str, Any]]:
             "name": "task_update",
             "description": (
                 "Apply a structured delta to a task (the model never edits the "
-                "state file directly): status, next_step, tried, rejected "
-                "{approach, reason}, memory_refs, and/or a round outcome "
-                "(result pass/fail plus tool/failure_class/key_error/path for "
-                "the failure signature). Markers only; nothing is stopped."
+                "state file directly): status, next_step, tried {approach, "
+                "result}, rejected {approach, reason}, memory_refs, and/or a "
+                "round outcome (result pass/fail plus "
+                "tool/failure_class/key_error/path for the failure "
+                "signature). Send tried/rejected as objects or arrays of "
+                "objects, not JSON-encoded strings (a JSON string is "
+                "tolerated and parsed; malformed JSON errors naming the "
+                "field). Markers only; nothing is stopped."
             ),
             "inputSchema": {
                 "type": "object",
@@ -345,8 +351,8 @@ def _tool_schemas() -> list[dict[str, Any]]:
                     "tier": {"type": "string", "enum": ["lookup", "locate", "debug"]},
                     "next_step": {"type": "string"},
                     "stop_reason": {"type": "string"},
-                    "tried": {"oneOf": [{"type": "string"}, {"type": "object"}]},
-                    "rejected": {"oneOf": [{"type": "string"}, {"type": "object"}]},
+                    "tried": {"description": "Object {approach, result}, array of objects/text, or plain text approach. Example: {\"approach\": \"raise timeout\", \"result\": \"fail\"}"},
+                    "rejected": {"description": "Object {approach, reason}, array of objects/text, or plain text approach. Example: {\"approach\": \"disable stretch\", \"reason\": \"spec forbids\"}"},
                     "memory_refs": {"oneOf": [{"type": "string"}, {"type": "array", "items": {"type": "string"}}]},
                     "result": {"type": "string", "enum": ["packed", "pass", "fail", "unknown"]},
                     "signature": {"type": "string"},
@@ -364,8 +370,15 @@ def _tool_schemas() -> list[dict[str, Any]]:
             "name": "task_archive",
             "description": (
                 "Archive a done task's summary into verification memory as a "
-                "cited conclusion (path + line range required). The state file "
-                "is kept and can be cleaned up."
+                "cited conclusion (path + line range required). A "
+                "deterministic claim spot check runs against the chunk "
+                "index (citation path/line range, claim-identifier overlap, "
+                "absence claims contradicted by the cited lines) and is "
+                "recorded as claim_check; warnings only mark the conclusion "
+                "claim_unverified, they never block archiving. Citation "
+                "existence does not prove the claim -- spot-check the claim "
+                "against the source before archiving. The state file is "
+                "kept and can be cleaned up."
             ),
             "inputSchema": {
                 "type": "object",
@@ -512,6 +525,8 @@ def bind_tools(svc: VerifTools) -> dict[str, ToolHandler]:
             tier=args.get("tier", "lookup") or "lookup",
             task_id=args.get("task_id"),
             next_step=args.get("next_step", "") or "",
+            tried=args.get("tried"),
+            rejected=args.get("rejected"),
         ),
         "task_get": lambda args: svc.task_get(task_id=args.get("task_id", "") or ""),
         "task_list": lambda args: svc.task_list(status=args.get("status")),

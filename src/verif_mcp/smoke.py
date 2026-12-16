@@ -364,11 +364,17 @@ def run() -> int:
                 {"task_id": "smoke-task", "result": "fail", "tool": "vcs",
                  "failure_class": "stretch-timeout",
                  "key_error": "STRETCH_TIMEOUT", "path": "dv/tb.sv",
-                 "tried": {"approach": "raise timeout", "result": "fail"},
-                 "rejected": {"approach": "disable stretch",
-                              "reason": "spec forbids"}}, 16)
+                 # JSON-encoded strings (loop-test degradation) must be
+                 # parsed server-side, not stored as approach text.
+                 "tried": json.dumps({"approach": "raise timeout",
+                                      "result": "fail"}),
+                 "rejected": json.dumps({"approach": "disable stretch",
+                                         "reason": "spec forbids"})}, 16)
             if err or not (updated.get("current_failure") or {}).get("signature"):
                 raise SmokeError(f"task_update failed: {raw}")
+            if (updated.get("tried") or [{}])[-1].get("approach") != "raise timeout" \
+                    or (updated.get("rejected") or [{}])[-1].get("reason") != "spec forbids":
+                raise SmokeError(f"JSON-string delta not parsed: {raw}")
             listed_tasks, err, raw = _call_tool(proc, "task_list", {}, 17)
             if err or not any(r["task_id"] == "smoke-task"
                               for r in listed_tasks.get("tasks") or []):
@@ -389,6 +395,10 @@ def run() -> int:
                  "start_line": 185, "end_line": 191}, 20)
             if err or (archived.get("memory_item") or {}).get("memory_type") != "conclusion":
                 raise SmokeError(f"task_archive failed: {raw}")
+            if "claim_check" not in archived or \
+                    archived["claim_check"].get("status") not in (
+                        "ok", "warning", "unchecked"):
+                raise SmokeError(f"archive claim_check missing: {raw}")
             print("task tools ok: create/pack-round/update/list/archive, observe-only")
 
             print("\nSMOKE TEST PASSED")
