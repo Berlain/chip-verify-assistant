@@ -1,0 +1,171 @@
+# Injected-bug question set manifest (debug-loop design section 4).
+#
+# EVALUATOR-SIDE ONLY. This file and mutations.toml define the
+# questions; they must never be packed into model context, indexed as
+# corpus, or shown to the model under evaluation. The model-visible
+# material per question is only: the module spec.md, the (mutated)
+# RTL work copy, the testbench, and sim logs under the declared
+# log_policy. See questions/README.md.
+#
+# log_policy (review H7): every question must declare it; L2/L3 must
+# be "sanitized" (no line numbers / source paths / assert text in the
+# log that reaches the model), L1 may be "raw". The loader rejects
+# missing policies and L2/L3 raw.
+#
+# patch_dir is the positive whitelist root for model patches (H3):
+# only .v/.sv files under it may be patched in the work copy.
+
+version = 1
+
+[[modules]]
+id = "prog_counter"
+spec = "questions/prog_counter/spec.md"
+rtl = "questions/prog_counter/rtl/prog_counter.sv"
+tb = "questions/prog_counter/tb/tb_prog_counter.sv"
+top = "tb_prog_counter"
+patch_dir = "questions/prog_counter/rtl"
+
+[[modules]]
+id = "sync_fifo"
+spec = "questions/sync_fifo/spec.md"
+rtl = "questions/sync_fifo/rtl/sync_fifo.sv"
+tb = "questions/sync_fifo/tb/tb_sync_fifo.sv"
+top = "tb_sync_fifo"
+patch_dir = "questions/sync_fifo/rtl"
+
+[[modules]]
+id = "uart"
+spec = "questions/uart/spec.md"
+rtl = "questions/uart/rtl/uart.sv"
+tb = "questions/uart/tb/tb_uart.sv"
+top = "tb_uart"
+patch_dir = "questions/uart/rtl"
+
+# --- prog_counter -------------------------------------------------
+[[questions]]
+id = "counter-l1-overflow-early"
+module = "prog_counter"
+level = 1
+log_policy = "raw"
+mutation = "counter-overflow-compare-fe"
+
+[[questions]]
+id = "counter-l1-irq-clear"
+module = "prog_counter"
+level = 1
+log_policy = "raw"
+mutation = "counter-irq-clear-ignored"
+
+[[questions]]
+id = "counter-l2-prescale-late"
+module = "prog_counter"
+level = 2
+log_policy = "sanitized"
+mutation = "counter-prescale-compare-plus1"
+
+[[questions]]
+id = "counter-l2-load-priority"
+module = "prog_counter"
+level = 2
+log_policy = "sanitized"
+mutation = "counter-load-needs-idle"
+
+[[questions]]
+id = "counter-l3-irq-level"
+module = "prog_counter"
+level = 3
+log_policy = "sanitized"
+mutation = "counter-irq-without-tick"
+
+[[questions]]
+id = "counter-l3-divider-reload"
+module = "prog_counter"
+level = 3
+log_policy = "sanitized"
+mutation = "counter-load-keeps-divider"
+
+# --- sync_fifo ----------------------------------------------------
+[[questions]]
+id = "fifo-l1-full-early"
+module = "sync_fifo"
+level = 1
+log_policy = "raw"
+mutation = "fifo-full-at-seven"
+
+[[questions]]
+id = "fifo-l1-empty-early"
+module = "sync_fifo"
+level = 1
+log_policy = "raw"
+mutation = "fifo-empty-at-one"
+
+[[questions]]
+id = "fifo-l2-data-truncate"
+module = "sync_fifo"
+level = 2
+log_policy = "sanitized"
+mutation = "fifo-store-seven-bits"
+
+[[questions]]
+id = "fifo-l2-full-simultaneous"
+module = "sync_fifo"
+level = 2
+log_policy = "sanitized"
+mutation = "fifo-full-blocks-write"
+
+[[questions]]
+id = "fifo-l3-pointer-wrap"
+module = "sync_fifo"
+level = 3
+log_policy = "sanitized"
+mutation = "fifo-wr-ptr-stuck"
+
+[[questions]]
+id = "fifo-l3-overflow-false"
+module = "sync_fifo"
+level = 3
+log_policy = "sanitized"
+mutation = "fifo-overflow-on-simultaneous"
+
+# --- uart ---------------------------------------------------------
+[[questions]]
+id = "uart-l1-bit-order"
+module = "uart"
+level = 1
+log_policy = "raw"
+mutation = "uart-tx-msb-first"
+
+[[questions]]
+id = "uart-l1-stop-low"
+module = "uart"
+level = 1
+log_policy = "raw"
+mutation = "uart-stop-bit-low"
+
+[[questions]]
+id = "uart-l2-baud-off-by-one"
+module = "uart"
+level = 2
+log_policy = "sanitized"
+mutation = "uart-tx-bit-too-long"
+
+[[questions]]
+id = "uart-l2-frame-error"
+module = "uart"
+level = 2
+log_policy = "sanitized"
+mutation = "uart-frame-error-ignored"
+
+[[questions]]
+id = "uart-l3-done-early"
+module = "uart"
+level = 3
+log_policy = "sanitized"
+mutation = "uart-done-at-stop-start"
+
+[[questions]]
+id = "uart-l3-glitch"
+module = "uart"
+level = 3
+log_policy = "sanitized"
+mutation = "uart-glitch-accepted"
