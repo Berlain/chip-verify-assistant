@@ -524,6 +524,8 @@ def pack_context_stepwise(
     entrypoint: str = "stepwise",
     accounting: bool | None = None,
     accounting_path: Any = None,
+    task_id: str | None = None,
+    task_store: Any = None,
 ) -> StepwiseContext:
     """Run the first pack, then bounded follow-up packs from its evidence.
 
@@ -531,7 +533,9 @@ def pack_context_stepwise(
     Follow-up packs also use those per-pack budgets; they are not merged into a
     larger window and do not raise the 20K / 32K / 64K defaults.
     Failure logs (debug tier) go into the first pack's log bucket only;
-    follow-up packs do not repeat them.
+    follow-up packs do not repeat them. A stage 6 task_id likewise
+    counts one task round on the first pack only; follow-ups are
+    evidence fetches within that round, not new rounds.
     """
     if not (query or "").strip():
         raise ValueError("pack_context_stepwise requires a query")
@@ -553,7 +557,8 @@ def pack_context_stepwise(
         accounting=accounting,
         accounting_path=accounting_path,
     )
-    first = pack_context(store, query=query, log_sources=log_sources, **pack_kwargs)
+    first = pack_context(store, query=query, log_sources=log_sources,
+                         task_id=task_id, task_store=task_store, **pack_kwargs)
     steps = [
         FetchStep(
             step=1,

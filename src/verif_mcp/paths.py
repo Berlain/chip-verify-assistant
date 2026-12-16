@@ -7,6 +7,7 @@ from pathlib import Path
 
 _DEFAULT_INDEX = "data/index/i2c_chunks.jsonl"
 _DEFAULT_MEMORY = "data/memory/verif_memory.jsonl"
+_DEFAULT_TASKS = "data/tasks"
 
 
 def project_root() -> Path:
@@ -32,3 +33,8 @@ def index_path(root: Path | None = None) -> Path:
 def memory_path(root: Path | None = None) -> Path:
     root = root or project_root()
     return _resolve(os.environ.get("VERIF_MEMORY", _DEFAULT_MEMORY), root)
+
+
+def tasks_path(root: Path | None = None) -> Path:
+    root = root or project_root()
+    return _resolve(os.environ.get("VERIF_TASKS_DIR", _DEFAULT_TASKS), root)

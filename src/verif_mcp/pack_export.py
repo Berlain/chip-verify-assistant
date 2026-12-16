@@ -133,6 +133,7 @@ def export_pack(
     memory_citations: list[dict[str, Any]],
     log_text: str = "",
     log_citations: list[dict[str, Any]] | None = None,
+    task_summary_text: str = "",
     dest_root: Path | None = None,
 ) -> dict[str, Any] | None:
     """Write pack files and return the short fields to merge into the tool result.
@@ -150,6 +151,16 @@ def export_pack(
     # pack_files are listed in stable-prefix assembly order: memory
     # (changes slowly) before retrieved context (per request).
     pack_files: list[dict[str, Any]] = []
+    if task_summary_text:
+        # Instruction-bucket content (stage 6 task state summary).
+        task_path = dest / "task-summary.txt"
+        task_path.write_text(task_summary_text, encoding="utf-8")
+        pack_files.append({
+            "role": "task_summary_text",
+            "path": str(task_path.resolve()),
+            "bytes": task_path.stat().st_size,
+            "lines": task_summary_text.count("\n") + 1,
+        })
     memory_path = dest / "memory.txt"
     memory_path.write_text(memory_text or "", encoding="utf-8")
     pack_files.append(

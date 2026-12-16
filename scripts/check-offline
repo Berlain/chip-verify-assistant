@@ -215,6 +215,19 @@ def main() -> int:
             print(line)
         if not budget_ok:
             failed = True
+    # Task state directory (stage 6c): must stay on a local path.
+    try:
+        from ingest.tasks import default_tasks_dir
+
+        tasks_dir = default_tasks_dir()
+        if tasks_dir.is_absolute() or not str(tasks_dir).startswith("http"):
+            print("OK    task state dir is a local path (data/tasks/ by default)")
+        else:
+            print("FAIL  task state dir is not a local path")
+            failed = True
+    except Exception as exc:
+        print(f"FAIL  task state: cannot load ingest.tasks ({exc})")
+        failed = True
     print(f"cwd={os.getcwd()}")
 
     url = (args.url or os.environ.get("QWEN_BASE_URL", "")).strip()

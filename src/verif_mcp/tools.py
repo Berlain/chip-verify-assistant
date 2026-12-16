@@ -20,10 +20,11 @@ from ingest.pack import (
     resolve_tier,
 )
 from ingest.stepwise import DEFAULT_MAX_FOLLOWUPS, pack_context_stepwise
+from ingest.tasks import TaskStore
 from ingest.store import ChunkStore
 
 from .pack_export import ASSEMBLY_ORDER, export_pack
-from .paths import index_path, memory_path, project_root
+from .paths import index_path, memory_path, project_root, tasks_path
 
 
 def _accounting_info() -> dict[str, Any]:
@@ -131,10 +132,12 @@ class VerifTools:
         root: Path | None = None,
         index: Path | None = None,
         memory: Path | None = None,
+        tasks: Path | None = None,
     ) -> None:
         self.root = (root or project_root()).resolve()
         self.index = (index or index_path(self.root)).resolve()
         self.memory = (memory or memory_path(self.root)).resolve()
+        self.tasks = (tasks or tasks_path(self.root)).resolve()
         self._chunks: ChunkStore | None = None
 
     def _chunk_store(self) -> ChunkStore:
@@ -146,6 +149,9 @@ class VerifTools:
 
     def _memory_store(self) -> MemoryStore:
         return MemoryStore.load(self.memory)
+
+    def _task_store(self) -> TaskStore:
+        return TaskStore(self.tasks)
 
     def _budget_config(self, tier: str | None = None) -> BudgetConfig:
         """Stage 2 config layers with the MCP parameter on top.
@@ -225,6 +231,9 @@ class VerifTools:
             },
             "assembly_order": list(ASSEMBLY_ORDER),
             "accounting": _accounting_info(),
+            "tasks": {"dir": str(self.tasks), "observe_only": True,
+                      "round_budgets": {"locate": 10, "debug": 20},
+                      "no_progress_rounds": 3, "token_budget": 2000000},
             "notes": (
                 "Budget tiers: lookup 32K (default, ~20K retrieved / 6K memory / "
                 "6K instructions), locate 64K, debug 128K (the only tier above "
@@ -280,6 +289,7 @@ class VerifTools:
         log_text: str | None = None,
         log_item_ids: Any = None,
         log_kind: str = "auto",
+        task_id: str | None = None,
     ) -> dict[str, Any]:
         if not (query or "").strip():
             raise ValueError("query is required")
@@ -301,6 +311,8 @@ class VerifTools:
             memory_store=mem_store,
             log_sources=sources or None,
             entrypoint="mcp",
+            task_id=task_id,
+            task_store=self._task_store() if task_id else None,
         )
         out: dict[str, Any] = {
             "query": result.query,
@@ -335,6 +347,11 @@ class VerifTools:
             "log_truncated": result.log_truncated,
             "accounting_recorded": result.accounting_recorded,
             "accounting_warning": result.accounting_warning,
+            "task_id": result.task_id,
+            "task_round": result.task_round,
+            "task_summary_text": result.task_summary_text,
+            "task_summary_tokens": result.task_summary_tokens,
+            "task_usage": result.task_usage,
             "log_citations": [_cite_log(item) for item in result.log_items],
             "dropped_log_items": [
                 {"source": d.source, "reason": d.reason, "tokens": d.tokens,
@@ -352,6 +369,7 @@ class VerifTools:
                 memory_citations=out["memory_citations"],
                 log_text=result.log_text or "",
                 log_citations=out["log_citations"],
+                task_summary_text=result.task_summary_text or "",
             )
             if exported is None:
                 out["retrieved_text"] = result.text
@@ -378,6 +396,7 @@ class VerifTools:
         log_text: str | None = None,
         log_item_ids: Any = None,
         log_kind: str = "auto",
+        task_id: str | None = None,
     ) -> dict[str, Any]:
         if not (query or "").strip():
             raise ValueError("query is required")
@@ -400,6 +419,8 @@ class VerifTools:
             max_followups=int(max_followups) if max_followups is not None else DEFAULT_MAX_FOLLOWUPS,
             log_sources=sources or None,
             entrypoint="mcp-stepwise",
+            task_id=task_id,
+            task_store=self._task_store() if task_id else None,
         )
         out = result.summary()
         out["memory_attached"] = mem_store is not None
@@ -418,6 +439,11 @@ class VerifTools:
         out["log_truncated"] = first.log_truncated
         out["accounting_recorded"] = first.accounting_recorded
         out["accounting_warning"] = first.accounting_warning
+        out["task_id"] = first.task_id
+        out["task_round"] = first.task_round
+        out["task_summary_text"] = first.task_summary_text
+        out["task_summary_tokens"] = first.task_summary_tokens
+        out["task_usage"] = first.task_usage
         out["log_citations"] = [_cite_log(item) for item in first.log_items]
         trail = []
         for step in result.steps:
@@ -599,3 +625,36 @@ class VerifTools:
                 for score, item in hits
             ],
         }
+
+    # --- Stage 6 task-level state/accounting (observe-only) ---
+    def task_create(self, goal: str, tier: str = "lookup",
+                    task_id: str | None = None,
+                    next_step: str = "") -> dict[str, Any]:
+        state = self._task_store().create(
+            goal, tier=tier or "lookup", task_id=task_id or None,
+            next_step=next_step or "")
+        state["tasks_dir"] = str(self.tasks)
+        return state
+
+    def task_get(self, task_id: str) -> dict[str, Any]:
+        state = self._task_store().get(task_id)
+        state["tasks_dir"] = str(self.tasks)
+        return state
+
+    def task_list(self, status: str | None = None) -> dict[str, Any]:
+        return {"tasks_dir": str(self.tasks),
+                "tasks": self._task_store().list(status or None)}
+
+    def task_update(self, task_id: str, **delta: Any) -> dict[str, Any]:
+        delta = {k: v for k, v in delta.items() if v is not None}
+        state = self._task_store().update(task_id, **delta)
+        state["tasks_dir"] = str(self.tasks)
+        return state
+
+    def task_archive(self, task_id: str, *, path: str, start_line: int,
+                     end_line: int, conclusion: str = "",
+                     title: str = "") -> dict[str, Any]:
+        return self._task_store().archive(
+            task_id, self._memory_store(), path=path,
+            start_line=int(start_line), end_line=int(end_line),
+            conclusion=conclusion or "", title=title or "")
