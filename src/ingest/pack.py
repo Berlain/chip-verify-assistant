@@ -13,6 +13,7 @@ from dataclasses import asdict, dataclass, field
 from typing import TYPE_CHECKING, Any, Iterable, Sequence
 
 if TYPE_CHECKING:
+    from .log_bucket import DroppedLogItem, PackedLogItem
     from .memory import MemoryStore, PackedMemoryItem, DroppedMemory
 
 from .chunk import Chunk, estimate_tokens
@@ -29,7 +30,7 @@ BUDGET_DENOM = 32
 DEFAULT_CANDIDATE_K = 128
 _ITEM_SEP = "\n\n"
 
-# --- Budget tiers (stage 1: resolution layer only) ---
+# --- Budget tiers (stage 1 resolution; stage 4 fills the debug log bucket) ---
 # Default behaviour is unchanged: no tier means the lookup numbers above and
 # the bare-budget 64K cap. Only an explicit debug tier may exceed 64K, and no
 # configuration may exceed the 128K hard top.
@@ -331,6 +332,12 @@ class PackedContext:
     budget_clamped: bool = False
     requested_input_budget: int | None = None
     reserved_log_tokens: int = 0
+    packed_log_tokens: int = 0
+    unused_log_tokens: int = 0
+    log_truncated: bool = False
+    log_items: list[PackedLogItem] = field(default_factory=list)
+    dropped_log: list[DroppedLogItem] = field(default_factory=list)
+    log_text: str = ""
 
     def summary(self) -> dict[str, Any]:
         return {
@@ -358,6 +365,12 @@ class PackedContext:
             "budget_clamped": self.budget_clamped,
             "requested_input_budget": self.requested_input_budget,
             "reserved_log_tokens": self.reserved_log_tokens,
+            "packed_log_tokens": self.packed_log_tokens,
+            "unused_log_tokens": self.unused_log_tokens,
+            "packed_log_items": len(self.log_items),
+            "dropped_log": len(self.dropped_log),
+            "log_truncated": self.log_truncated,
+            "dropped_log_items": [asdict(d) for d in self.dropped_log],
         }
 
     def to_record(self) -> dict[str, Any]:
@@ -366,6 +379,8 @@ class PackedContext:
         rec["text"] = self.text
         rec["memory_items"] = [asdict(item) for item in self.memory_items]
         rec["memory_text"] = self.memory_text
+        rec["log_items"] = [asdict(item) for item in self.log_items]
+        rec["log_text"] = self.log_text
         return rec
 
 
@@ -384,12 +399,19 @@ def pack_context(
     diversify_types: bool = True,
     memory_store: MemoryStore | None = None,
     memory_k: int = 32,
+    log_sources: Iterable[Any] | None = None,
 ) -> PackedContext:
     """Retrieve (unless an explicit chunk list is the only input) and pack to budget.
 
     The instruction bucket stays reserved and empty here. When `memory_store` is
     given, the reserved memory bucket is filled from verification memory (never
     beyond that budget). Retrieved packing is unchanged.
+
+    Stage 4: `log_sources` (log file paths, log-text dicts, or memory item
+    ids/items) fill the debug tier's failure-log bucket, separately
+    accounted from memory. Logs require an explicit debug request; a site
+    max_tier downgrade drops them with an explicit marker instead of
+    failing the pack. Raw waveforms are rejected.
     """
     if not query and chunks is None:
         raise ValueError("pack_context requires a query or an explicit chunk list")
@@ -417,6 +439,13 @@ def pack_context(
             log_budget=0, output_reserve_tokens=OUTPUT_RESERVE_TOKENS,
             budget_clamped=requested is not None and requested > MAX_INPUT_BUDGET,
             requested_input_budget=requested,
+        )
+    log_source_list = list(log_sources) if log_sources else []
+    if log_source_list and resolution.requested_tier != "debug":
+        raise ValueError(
+            "failure-log bucket requires tier='debug' "
+            f"(requested tier: {resolution.requested_tier}); "
+            "lookup/locate keep logs in the memory bucket via memory_ingest_log"
         )
     input_budget = resolution.input_budget
     retrieved_cap = resolution.retrieved_budget
@@ -477,6 +506,23 @@ def pack_context(
         memory_by_type = packed_mem.by_type
         memory_text = packed_mem.text
 
+    packed_log_tokens = 0
+    log_items: list[PackedLogItem] = []
+    dropped_log: list[DroppedLogItem] = []
+    log_truncated = False
+    log_text = ""
+    if log_source_list:
+        from .log_bucket import pack_log_bucket
+
+        bucket = pack_log_bucket(
+            log_source_list, resolution.log_budget, memory_store=memory_store
+        )
+        packed_log_tokens = bucket.packed_tokens
+        log_items = bucket.items
+        dropped_log = bucket.dropped
+        log_truncated = bucket.truncated
+        log_text = bucket.text
+
     return PackedContext(
         query=query,
         items=items,
@@ -502,4 +548,10 @@ def pack_context(
         budget_clamped=resolution.budget_clamped,
         requested_input_budget=resolution.requested_input_budget,
         reserved_log_tokens=resolution.log_budget,
+        packed_log_tokens=packed_log_tokens,
+        unused_log_tokens=max(resolution.log_budget - packed_log_tokens, 0),
+        log_truncated=log_truncated,
+        log_items=log_items,
+        dropped_log=dropped_log,
+        log_text=log_text,
     )

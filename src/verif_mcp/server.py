@@ -73,7 +73,9 @@ def _tool_schemas() -> list[dict[str, Any]]:
                 "(lookup 32K default: ~20K retrieved, 6K memory if the store exists, "
                 "6K instructions reserved for the harness; locate 64K; debug 128K). "
                 "Returns packed text, citations, tier markers, and assembly_order, "
-                "and token stats. Does not call a model; the harness should send the "
+                "and token stats. With tier=debug, log_file/log_text/log_item_ids "
+                "fill the 32K failure-log bucket (cited, importance-truncated, "
+                "waveforms rejected). Does not call a model; the harness should send the "
                 "packed context to local qwen4-35b-A3B. When VERIF_PACK_DIR is set, the "
                 "pack text is written to wrapped workspace files and the tool result "
                 "returns stats, complete path:start-end citations, and those paths "
@@ -102,6 +104,22 @@ def _tool_schemas() -> list[dict[str, Any]]:
                     "memory_budget": {"type": "integer"},
                     "instruction_budget": {"type": "integer"},
                     "include_text": {"type": "boolean", "default": True},
+                    "log_file": {
+                        "type": "string",
+                        "description": (
+                            "Failure-log text file for the debug tier log bucket "
+                            "(32K, separately accounted; requires tier=debug; "
+                            "raw waveforms FSDB/VPD/VCD are rejected)."
+                        ),
+                    },
+                    "log_files": {"type": "array", "items": {"type": "string"}},
+                    "log_text": {"type": "string"},
+                    "log_item_ids": {"type": "array", "items": {"type": "string"}},
+                    "log_kind": {
+                        "type": "string",
+                        "enum": ["auto", "vcs_compile", "vcs_sim", "verdi_text"],
+                        "default": "auto",
+                    },
                 },
                 "required": ["query"],
             },
@@ -138,6 +156,22 @@ def _tool_schemas() -> list[dict[str, Any]]:
                     "memory_budget": {"type": "integer"},
                     "instruction_budget": {"type": "integer"},
                     "include_text": {"type": "boolean", "default": True},
+                    "log_file": {
+                        "type": "string",
+                        "description": (
+                            "Failure-log text file for the debug tier log bucket "
+                            "(32K, separately accounted; requires tier=debug; "
+                            "raw waveforms FSDB/VPD/VCD are rejected)."
+                        ),
+                    },
+                    "log_files": {"type": "array", "items": {"type": "string"}},
+                    "log_text": {"type": "string"},
+                    "log_item_ids": {"type": "array", "items": {"type": "string"}},
+                    "log_kind": {
+                        "type": "string",
+                        "enum": ["auto", "vcs_compile", "vcs_sim", "verdi_text"],
+                        "default": "auto",
+                    },
                     "max_followups": {"type": "integer", "default": 8, "minimum": 0},
                 },
                 "required": ["query"],
@@ -326,6 +360,11 @@ def bind_tools(svc: VerifTools) -> dict[str, ToolHandler]:
             memory_budget=args.get("memory_budget"),
             instruction_budget=args.get("instruction_budget"),
             include_text=bool(args.get("include_text", True)),
+            log_file=args.get("log_file"),
+            log_files=args.get("log_files"),
+            log_text=args.get("log_text"),
+            log_item_ids=args.get("log_item_ids"),
+            log_kind=args.get("log_kind", "auto") or "auto",
         ),
         "pack_context_stepwise": lambda args: svc.pack_context_stepwise(
             query=args.get("query", ""),
@@ -338,6 +377,11 @@ def bind_tools(svc: VerifTools) -> dict[str, ToolHandler]:
             instruction_budget=args.get("instruction_budget"),
             include_text=bool(args.get("include_text", True)),
             max_followups=int(args["max_followups"]) if "max_followups" in args else 8,
+            log_file=args.get("log_file"),
+            log_files=args.get("log_files"),
+            log_text=args.get("log_text"),
+            log_item_ids=args.get("log_item_ids"),
+            log_kind=args.get("log_kind", "auto") or "auto",
         ),
         "memory_search": lambda args: svc.memory_search(
             query=args.get("query", ""),

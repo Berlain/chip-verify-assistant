@@ -109,6 +109,17 @@ def _print_pack(result, pack_out: Path | None) -> None:
             _print_dropped("dropped memory (over budget)", mem_over, id_attr="item_id")
         if mem_other:
             _print_dropped("dropped memory (other)", mem_other, id_attr="item_id")
+    if result.log_items or result.dropped_log or result.reserved_log_tokens:
+        print("\npacked failure-log items (debug log bucket):")
+        if not result.log_items:
+            print("  (none)")
+        for i, item in enumerate(result.log_items, start=1):
+            print(f"  {i:3}. tokens={item.tokens:<5}  {item.segment:<12}  {item.citation}")
+        if result.log_truncated:
+            print(f"  log bucket truncated: {len(result.dropped_log)} segment(s) dropped "
+                  f"(see summary dropped_log_items)")
+        for d in result.dropped_log:
+            print(f"  dropped log ({d.reason}): tokens={d.tokens}  {d.citation}")
     if pack_out is not None:
         pack_out.parent.mkdir(parents=True, exist_ok=True)
         pack_out.write_text(json.dumps(result.to_record(), ensure_ascii=False, indent=2), encoding="utf-8")
@@ -371,6 +382,21 @@ def main() -> None:
     parser.add_argument("--memory-budget", type=int, default=None, help="Override reserved verification-memory bucket")
     parser.add_argument("--instruction-budget", type=int, default=None, help="Override reserved instruction bucket")
     parser.add_argument("--chunks", type=str, default="", help="Comma-separated chunk ids to include when packing")
+    parser.add_argument(
+        "--log-file",
+        type=Path,
+        action="append",
+        default=[],
+        help="Failure-log text file for the debug tier log bucket (repeatable; "
+        "requires --tier debug or a debug default; raw waveforms are rejected)",
+    )
+    parser.add_argument(
+        "--log-item-id",
+        type=str,
+        action="append",
+        default=[],
+        help="Verification-memory item id to place in the debug log bucket (repeatable)",
+    )
     parser.add_argument("--pack-out", type=Path, default=None, help="Write the full packed context JSON")
     parser.add_argument(
         "--memory",
@@ -427,7 +453,7 @@ def main() -> None:
         "--log-kind",
         choices=LOG_KINDS,
         default="auto",
-        help="Log format for --memory-ingest-log (default: auto-detect vcs_compile, vcs_sim, or verdi_text)",
+        help="Log format for --memory-ingest-log and --log-file (default: auto-detect vcs_compile, vcs_sim, or verdi_text)",
     )
     parser.add_argument(
         "--stepwise",
@@ -488,6 +514,8 @@ def main() -> None:
         _cmd_memory_similar(args)
         return
 
+    if (args.log_file or args.log_item_id) and not args.pack:
+        parser.error("--log-file/--log-item-id require --pack (debug tier log bucket)")
     if args.stepwise and not args.pack:
         parser.error("--stepwise requires --pack")
     if args.pack:
@@ -499,14 +527,39 @@ def main() -> None:
             budget_cfg = resolve_budget_config(args.tier)
         except BudgetConfigError as exc:
             parser.error(str(exc))
+        log_sources = [
+            {"path": str(path), "kind": args.log_kind} for path in args.log_file
+        ] + [{"item_id": item_id} for item_id in args.log_item_id]
         if args.stepwise:
             if not args.query:
                 parser.error("--stepwise requires --query")
             if explicit:
                 parser.error("--stepwise does not take --chunks; follow-ups are derived from the first pack")
-            result = pack_context_stepwise(
+            try:
+                result = pack_context_stepwise(
+                    store,
+                    query=args.query,
+                    input_budget=args.budget,
+                    retrieved_budget=args.retrieved_budget,
+                    memory_budget=args.memory_budget,
+                    instruction_budget=args.instruction_budget,
+                    tier=budget_cfg.tier,
+                    max_tier=budget_cfg.max_tier,
+                    candidate_k=args.k if args.k is not None else DEFAULT_CANDIDATE_K,
+                    memory_store=_resolve_pack_memory(args),
+                    memory_k=args.memory_k,
+                    max_followups=args.max_followups,
+                    log_sources=log_sources or None,
+                )
+            except ValueError as exc:
+                parser.error(str(exc))
+            _print_stepwise(result, args.pack_out)
+            return
+        try:
+            result = pack_context(
                 store,
                 query=args.query,
+                chunks=explicit or None,
                 input_budget=args.budget,
                 retrieved_budget=args.retrieved_budget,
                 memory_budget=args.memory_budget,
@@ -516,24 +569,10 @@ def main() -> None:
                 candidate_k=args.k if args.k is not None else DEFAULT_CANDIDATE_K,
                 memory_store=_resolve_pack_memory(args),
                 memory_k=args.memory_k,
-                max_followups=args.max_followups,
+                log_sources=log_sources or None,
             )
-            _print_stepwise(result, args.pack_out)
-            return
-        result = pack_context(
-            store,
-            query=args.query,
-            chunks=explicit or None,
-            input_budget=args.budget,
-            retrieved_budget=args.retrieved_budget,
-            memory_budget=args.memory_budget,
-            instruction_budget=args.instruction_budget,
-            tier=budget_cfg.tier,
-            max_tier=budget_cfg.max_tier,
-            candidate_k=args.k if args.k is not None else DEFAULT_CANDIDATE_K,
-            memory_store=_resolve_pack_memory(args),
-            memory_k=args.memory_k,
-        )
+        except ValueError as exc:
+            parser.error(str(exc))
         _print_pack(result, args.pack_out)
         return
 

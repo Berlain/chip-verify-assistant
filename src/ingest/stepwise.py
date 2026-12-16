@@ -520,12 +520,15 @@ def pack_context_stepwise(
     memory_store: MemoryStore | None = None,
     memory_k: int = 32,
     max_followups: int = DEFAULT_MAX_FOLLOWUPS,
+    log_sources: Iterable[Any] | None = None,
 ) -> StepwiseContext:
     """Run the first pack, then bounded follow-up packs from its evidence.
 
     The first pack is exactly `pack_context` for `query` with the same budgets.
     Follow-up packs also use those per-pack budgets; they are not merged into a
     larger window and do not raise the 20K / 32K / 64K defaults.
+    Failure logs (debug tier) go into the first pack's log bucket only;
+    follow-up packs do not repeat them.
     """
     if not (query or "").strip():
         raise ValueError("pack_context_stepwise requires a query")
@@ -544,7 +547,7 @@ def pack_context_stepwise(
         memory_store=memory_store,
         memory_k=memory_k,
     )
-    first = pack_context(store, query=query, **pack_kwargs)
+    first = pack_context(store, query=query, log_sources=log_sources, **pack_kwargs)
     steps = [
         FetchStep(
             step=1,

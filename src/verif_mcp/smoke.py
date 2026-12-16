@@ -137,6 +137,11 @@ def run() -> int:
                 if tier_schema.get("enum") != ["lookup", "locate", "debug"]:
                     raise SmokeError(f"{tool_name} tier parameter missing/wrong: {tier_schema}")
             print("tier parameter present on pack_context/pack_context_stepwise/get_budget")
+            for tool_name in ("pack_context", "pack_context_stepwise"):
+                props = ((schemas.get(tool_name) or {}).get("inputSchema") or {}).get("properties") or {}
+                if "log_file" not in props or "log_text" not in props:
+                    raise SmokeError(f"{tool_name} log bucket parameters missing: {sorted(props)}")
+            print("log bucket parameters present on pack_context/pack_context_stepwise")
 
             search, err, raw = _call_tool(proc, "search_chunks", {"query": "target clock stretching", "k": 5}, 3)
             if err:
@@ -284,7 +289,8 @@ def run() -> int:
             debug_pack, err, raw = _call_tool(
                 proc, "pack_context",
                 {"query": "target clock stretching", "tier": "debug",
-                 "include_memory": True, "include_text": False}, 11)
+                 "include_memory": True, "include_text": True,
+                 "log_file": str(sim_log)}, 11)
             if err:
                 raise SmokeError(f"pack_context tier=debug failed: {raw}")
             if debug_pack.get("tier") != "debug" or debug_pack.get("input_budget") != 128000:
@@ -293,9 +299,23 @@ def run() -> int:
                 raise SmokeError(f"debug pack log reserve/cap wrong: {debug_pack}")
             if debug_pack.get("assembly_order") != [
                     "system_prompt", "verification_memory",
-                    "retrieved_context", "user_question"]:
+                    "retrieved_context", "failure_log", "user_question"]:
                 raise SmokeError(f"assembly_order wrong: {debug_pack.get('assembly_order')}")
-            print("pack_context tier=debug ok: 128K, log reserve 32K, stable assembly order")
+            if not debug_pack.get("packed_log_tokens"):
+                raise SmokeError(f"debug log bucket not filled: {debug_pack}")
+            log_cites = debug_pack.get("log_citations") or []
+            _check_citations(log_cites, "pack_context debug log bucket")
+            if "STRETCH_TIMEOUT" not in (debug_pack.get("log_text") or ""):
+                raise SmokeError("debug log_text missing failure evidence")
+            print("pack_context tier=debug ok: 128K, log bucket filled with citations, stable assembly order")
+
+            _, err, raw = _call_tool(
+                proc, "pack_context",
+                {"query": "target clock stretching", "tier": "debug",
+                 "log_file": str(root / "waves" / "top.fsdb")}, 13)
+            if not err or "waveform" not in raw.lower():
+                raise SmokeError(f"waveform log_file should be rejected: {raw}")
+            print(f"waveform log_file rejected: {raw}")
 
             _, err, raw = _call_tool(
                 proc, "pack_context",

@@ -72,6 +72,48 @@ def _cite_memory(item, score: float | None = None) -> dict[str, Any]:
     return rec
 
 
+def _log_sources(
+    log_file: str | None = None,
+    log_files: Any = None,
+    log_text: str | None = None,
+    log_item_ids: Any = None,
+    log_kind: str = "auto",
+) -> list[Any]:
+    """Normalize MCP log inputs into pack_context log_sources."""
+    sources: list[Any] = []
+    files: list[str] = []
+    if log_file:
+        files.append(str(log_file))
+    if log_files:
+        if isinstance(log_files, str):
+            files.append(log_files)
+        else:
+            files.extend(str(f) for f in log_files)
+    for path in files:
+        sources.append({"path": path, "kind": log_kind or "auto"})
+    if log_text:
+        sources.append({"text": str(log_text), "path": "log-text",
+                        "kind": log_kind or "auto"})
+    if log_item_ids:
+        ids = [log_item_ids] if isinstance(log_item_ids, str) else list(log_item_ids)
+        sources.extend({"item_id": str(i)} for i in ids)
+    return sources
+
+
+def _cite_log(item) -> dict[str, Any]:
+    return {
+        "citation": item.citation,
+        "source": item.source,
+        "title": item.title,
+        "path": item.path,
+        "start_line": item.start_line,
+        "end_line": item.end_line,
+        "tokens": item.tokens,
+        "kind": item.kind,
+        "segment": item.segment,
+    }
+
+
 class VerifTools:
     def __init__(
         self,
@@ -185,7 +227,10 @@ class VerifTools:
                 "window. Stepwise follow-up packs are sent one at a time and "
                 "never concatenated. Assemble messages stable-prefix first "
                 "(see assembly_order) so vLLM prefix caching can reuse the "
-                "prefix. This service does not call a model; the harness "
+                "prefix; the debug failure-log bucket (32K) sits after "
+                "retrieved context and before the user question, filled via "
+                "pack_context log_file/log_text/log_item_ids. This service "
+                "does not call a model; the harness "
                 "should send packed context plus its own instructions (within "
                 "the instruction bucket) to local qwen4-35b-A3B."
             ),
@@ -219,12 +264,18 @@ class VerifTools:
         instruction_budget: int | None = None,
         include_text: bool = True,
         tier: str | None = None,
+        log_file: str | None = None,
+        log_files: Any = None,
+        log_text: str | None = None,
+        log_item_ids: Any = None,
+        log_kind: str = "auto",
     ) -> dict[str, Any]:
         if not (query or "").strip():
             raise ValueError("query is required")
         cfg = self._budget_config(tier)
+        sources = _log_sources(log_file, log_files, log_text, log_item_ids, log_kind)
         mem_store = None
-        if include_memory and self.memory.is_file():
+        if (include_memory or sources) and self.memory.is_file():
             mem_store = self._memory_store()
         result = pack_context(
             self._chunk_store(),
@@ -237,6 +288,7 @@ class VerifTools:
             instruction_budget=instruction_budget,
             candidate_k=int(k) if k is not None else DEFAULT_CANDIDATE_K,
             memory_store=mem_store,
+            log_sources=sources or None,
         )
         out: dict[str, Any] = {
             "query": result.query,
@@ -264,6 +316,17 @@ class VerifTools:
             "budget_clamped": result.budget_clamped,
             "requested_input_budget": result.requested_input_budget,
             "reserved_log_tokens": result.reserved_log_tokens,
+            "packed_log_tokens": result.packed_log_tokens,
+            "unused_log_tokens": result.unused_log_tokens,
+            "packed_log_items": len(result.log_items),
+            "dropped_log": len(result.dropped_log),
+            "log_truncated": result.log_truncated,
+            "log_citations": [_cite_log(item) for item in result.log_items],
+            "dropped_log_items": [
+                {"source": d.source, "reason": d.reason, "tokens": d.tokens,
+                 "citation": d.citation}
+                for d in result.dropped_log
+            ],
             "assembly_order": list(ASSEMBLY_ORDER),
         }
         if include_text:
@@ -273,10 +336,13 @@ class VerifTools:
                 memory_text=result.memory_text or "",
                 retrieved_citations=out["retrieved_citations"],
                 memory_citations=out["memory_citations"],
+                log_text=result.log_text or "",
+                log_citations=out["log_citations"],
             )
             if exported is None:
                 out["retrieved_text"] = result.text
                 out["memory_text"] = result.memory_text
+                out["log_text"] = result.log_text
             else:
                 out.update(exported)
         return out
@@ -293,12 +359,18 @@ class VerifTools:
         include_text: bool = True,
         max_followups: int = DEFAULT_MAX_FOLLOWUPS,
         tier: str | None = None,
+        log_file: str | None = None,
+        log_files: Any = None,
+        log_text: str | None = None,
+        log_item_ids: Any = None,
+        log_kind: str = "auto",
     ) -> dict[str, Any]:
         if not (query or "").strip():
             raise ValueError("query is required")
         cfg = self._budget_config(tier)
+        sources = _log_sources(log_file, log_files, log_text, log_item_ids, log_kind)
         mem_store = None
-        if include_memory and self.memory.is_file():
+        if (include_memory or sources) and self.memory.is_file():
             mem_store = self._memory_store()
         result = pack_context_stepwise(
             self._chunk_store(),
@@ -312,6 +384,7 @@ class VerifTools:
             candidate_k=int(k) if k is not None else DEFAULT_CANDIDATE_K,
             memory_store=mem_store,
             max_followups=int(max_followups) if max_followups is not None else DEFAULT_MAX_FOLLOWUPS,
+            log_sources=sources or None,
         )
         out = result.summary()
         out["memory_attached"] = mem_store is not None
@@ -323,12 +396,21 @@ class VerifTools:
         out["budget_clamped"] = first.budget_clamped
         out["requested_input_budget"] = first.requested_input_budget
         out["reserved_log_tokens"] = first.reserved_log_tokens
+        out["packed_log_tokens"] = first.packed_log_tokens
+        out["unused_log_tokens"] = first.unused_log_tokens
+        out["packed_log_items"] = len(first.log_items)
+        out["dropped_log"] = len(first.dropped_log)
+        out["log_truncated"] = first.log_truncated
+        out["log_citations"] = [_cite_log(item) for item in first.log_items]
         trail = []
         for step in result.steps:
             row = step.summary()
             row["retrieved_citations"] = [_cite_chunk(item) for item in step.packed.items]
             row["new_retrieved_citations"] = [_cite_chunk(item) for item in step.new_items]
             row["memory_citations"] = [_cite_memory(item) for item in step.packed.memory_items]
+            row["log_citations"] = [_cite_log(item) for item in step.packed.log_items]
+            row["packed_log_tokens"] = step.packed.packed_log_tokens
+            row["log_truncated"] = step.packed.log_truncated
             row["new_memory_citations"] = [_cite_memory(item) for item in step.new_memory_items]
             if include_text:
                 exported = export_pack(
@@ -337,10 +419,13 @@ class VerifTools:
                     memory_text=step.packed.memory_text or "",
                     retrieved_citations=row["retrieved_citations"],
                     memory_citations=row["memory_citations"],
+                    log_text=step.packed.log_text or "",
+                    log_citations=row["log_citations"],
                 )
                 if exported is None:
                     row["retrieved_text"] = step.packed.text
                     row["memory_text"] = step.packed.memory_text
+                    row["log_text"] = step.packed.log_text
                 else:
                     row.update(exported)
             trail.append(row)
