@@ -26,6 +26,17 @@ PART_MAX_BYTES = 20_000
 PART_MAX_LINES = 900
 WRAP_AT = 1800
 
+# Stable-prefix assembly order for the harness (docs/budget-tiers-design.md
+# 5.2): unchanged content first so vLLM prefix caching can reuse the prefix,
+# per-request content last. Pack contents and citations are unchanged; only
+# the concatenation order is prescribed.
+ASSEMBLY_ORDER = (
+    "system_prompt",
+    "verification_memory",
+    "retrieved_context",
+    "user_question",
+)
+
 READ_INSTRUCTIONS = (
     "The packed retrieved_text and memory_text were written to the workspace "
     "files listed in pack_files (this is the same first pack, not a new retrieval). "
@@ -33,7 +44,9 @@ READ_INSTRUCTIONS = (
     "in full before answering. Use the read tool; if a file is longer than one "
     "window, continue with offset/limit until the end. Do not call pack_context "
     "again. Do not concatenate stepwise follow-up packs into this window. "
-    "Cite only path:start-end values from this pack."
+    "Cite only path:start-end values from this pack. Assemble the model "
+    "message stable-prefix first: system prompt, then memory_text, then "
+    "retrieved_text, with the user question last (vLLM prefix caching)."
 )
 
 
@@ -130,8 +143,22 @@ def export_pack(
     dest = root / f"{stamp}-{_slug(query)}"
     dest.mkdir(parents=True, exist_ok=True)
 
-    retrieved_parts = split_parts(retrieved_text or "")
+    # pack_files are listed in stable-prefix assembly order: memory
+    # (changes slowly) before retrieved context (per request).
     pack_files: list[dict[str, Any]] = []
+    memory_path = dest / "memory.txt"
+    memory_path.write_text(memory_text or "", encoding="utf-8")
+    pack_files.append(
+        {
+            "role": "memory_text",
+            "path": str(memory_path.resolve()),
+            "bytes": memory_path.stat().st_size,
+            "lines": (memory_text or "").count("\n")
+            + (0 if (memory_text or "").endswith("\n") or not (memory_text or "") else 1),
+        }
+    )
+
+    retrieved_parts = split_parts(retrieved_text or "")
     for i, part in enumerate(retrieved_parts, start=1):
         name = f"retrieved-part-{i:02d}.txt"
         path = dest / name
@@ -146,18 +173,6 @@ def export_pack(
                 "lines": part.count("\n") + (0 if part.endswith("\n") or not part else 1),
             }
         )
-
-    memory_path = dest / "memory.txt"
-    memory_path.write_text(memory_text or "", encoding="utf-8")
-    pack_files.append(
-        {
-            "role": "memory_text",
-            "path": str(memory_path.resolve()),
-            "bytes": memory_path.stat().st_size,
-            "lines": (memory_text or "").count("\n")
-            + (0 if (memory_text or "").endswith("\n") or not (memory_text or "") else 1),
-        }
-    )
 
     cites = {
         "retrieved_citations": retrieved_citations,
@@ -182,6 +197,7 @@ def export_pack(
         "retrieved_citation_refs": cites["retrieved_citation_refs"],
         "memory_citation_refs": cites["memory_citation_refs"],
         "note": "Same first pack as this pack_context call; budgets were not raised.",
+        "assembly_order": list(ASSEMBLY_ORDER),
     }
     (dest / "manifest.json").write_text(
         json.dumps(manifest, ensure_ascii=False, indent=2) + "\n", encoding="utf-8"
@@ -193,6 +209,7 @@ def export_pack(
         "pack_read_instructions": READ_INSTRUCTIONS,
         "retrieved_citation_refs": cites["retrieved_citation_refs"],
         "memory_citation_refs": cites["memory_citation_refs"],
+        "assembly_order": list(ASSEMBLY_ORDER),
         "retrieved_text_inline": False,
         "memory_text_inline": False,
     }

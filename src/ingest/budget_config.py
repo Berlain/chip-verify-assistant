@@ -132,6 +132,7 @@ def resolve_budget_config(
     *,
     environ: Mapping[str, str] | None = None,
     config_path: Path | None = None,
+    parameter_name: str = "--tier",
 ) -> BudgetConfig:
     """Merge code defaults < file < environment < parameter.
 
@@ -153,7 +154,7 @@ def resolve_budget_config(
         tier = _validate_tier(env_tier, ENV_TIER)
         tier_source = "env"
     if cli_tier is not None:
-        tier = _validate_tier(cli_tier, "--tier")
+        tier = _validate_tier(cli_tier, parameter_name)
         tier_source = "parameter"
 
     max_tier: str | None = None
