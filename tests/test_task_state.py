@@ -12,7 +12,8 @@ from ingest.memory import MemoryStore
 from ingest.pack import pack_context
 from ingest.store import ChunkStore
 from ingest.tasks import (
-    TaskError, TaskStore, failure_signature, task_summary_text,
+    TaskError, TaskStore, check_claim, failure_signature,
+    normalize_rejected, normalize_tried, task_summary_text,
     usage_summary, validate_task_id,
 )
 
@@ -196,6 +197,154 @@ class TaskStateTest(unittest.TestCase):
         usage = usage_summary({"tier": "lookup", "rounds": []})
         self.assertEqual(usage["rounds"], 0)
         self.assertFalse(usage["no_progress"])
+
+
+class TolerantDeltaTest(unittest.TestCase):
+    """Loop-test fix 1: JSON-string tried/rejected must not degrade."""
+
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.dir = Path(self.tmp.name) / "tasks"
+        self.tasks = TaskStore(self.dir)
+        self.tasks.create("g", tier="debug", task_id="t1")
+
+    def tearDown(self):
+        self.tmp.cleanup()
+
+    def test_json_string_tried_rejected_parsed(self):
+        state = self.tasks.update(
+            "t1",
+            tried=json.dumps({"approach": "raise timeout", "result": "fail"}),
+            rejected=json.dumps({"approach": "disable stretch",
+                                 "reason": "spec forbids"}))
+        self.assertEqual(state["tried"][0]["approach"], "raise timeout")
+        self.assertEqual(state["tried"][0]["result"], "fail")
+        self.assertEqual(state["rejected"][0]["reason"], "spec forbids")
+
+    def test_json_array_and_plain_text(self):
+        state = self.tasks.update(
+            "t1",
+            tried=json.dumps([{"approach": "a", "result": "fail"}, "b"]),
+            rejected="plain rejected idea")
+        self.assertEqual([r["approach"] for r in state["tried"]], ["a", "b"])
+        self.assertEqual(state["rejected"][0],
+                         {"approach": "plain rejected idea", "reason": ""})
+        self.assertEqual(normalize_tried("x")[0]["approach"], "x")
+        self.assertEqual(normalize_rejected({"summary": "y"})[0]["approach"], "y")
+
+    def test_bad_json_errors_naming_field(self):
+        with self.assertRaises(TaskError) as ctx:
+            self.tasks.update("t1", tried='{"approach": "x",}')
+        self.assertIn("tried", str(ctx.exception))
+        with self.assertRaises(TaskError) as ctx:
+            self.tasks.update("t1", rejected='[{"approach": ]')
+        self.assertIn("rejected", str(ctx.exception))
+        # Nothing was stored from the failed deltas.
+        self.assertEqual(self.tasks.get("t1")["tried"], [])
+
+    def test_create_accepts_tried_rejected(self):
+        state = self.tasks.create(
+            "g2", task_id="t2",
+            tried='{"approach": "seed", "result": "unknown"}',
+            rejected=[{"approach": "no", "reason": "why"}])
+        self.assertEqual(state["tried"][0]["approach"], "seed")
+        self.assertEqual(state["rejected"][0]["reason"], "why")
+
+    def test_legacy_text_rows_compat_read(self):
+        # Pre-fix degradation: JSON string stored as approach, reason "".
+        legacy = {
+            "schema": "verif-task/1", "task_id": "old", "goal": "g",
+            "tier": "debug", "status": "active",
+            "tried": ['{"approach": "raise timeout", "result": "fail"}',
+                      "plain approach"],
+            "rejected": [{"approach": '{"approach": "disable stretch", '
+                                      '"reason": "spec forbids"}',
+                          "reason": ""}],
+            "current_failure": None, "next_step": "", "rounds": [],
+            "memory_refs": [], "stop_reason": "",
+        }
+        self.dir.mkdir(parents=True, exist_ok=True)
+        (self.dir / "old.json").write_text(json.dumps(legacy), encoding="utf-8")
+        state = self.tasks.get("old")
+        self.assertEqual(state["tried"][0]["approach"], "raise timeout")
+        self.assertEqual(state["tried"][0]["result"], "fail")
+        self.assertEqual(state["tried"][1]["approach"], "plain approach")
+        self.assertEqual(state["rejected"][0]["approach"], "disable stretch")
+        self.assertEqual(state["rejected"][0]["reason"], "spec forbids")
+
+
+def _claim_store():
+    store = ChunkStore()
+    store.add([Chunk(
+        chunk_id="c1", source_type="rtl", title="i2c_core intr",
+        text=('assign intr_hw_acq_overflow = prim_intr_hw #(.IntrT("Status")) '
+              'u_intr_hw_acq_overflow (.clk_i, .rst_ni);'),
+        path="rtl/i2c_core.sv", start_line=814, end_line=817, tokens=30)])
+    return store
+
+
+class ClaimCheckTest(unittest.TestCase):
+    """Loop-test fix 2: archive claim spot check, markers only."""
+
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.tasks = TaskStore(Path(self.tmp.name) / "tasks")
+        self.tasks.create("fix overflow intr", tier="debug", task_id="t1")
+        self.tasks.update("t1", status="done", result="pass")
+        self.mem = MemoryStore(Path(self.tmp.name) / "mem.jsonl")
+
+    def tearDown(self):
+        self.tmp.cleanup()
+
+    def test_claim_ok(self):
+        out = self.tasks.archive(
+            "t1", self.mem, path="rtl/i2c_core.sv", start_line=814,
+            end_line=817, chunk_store=_claim_store(),
+            conclusion="intr_hw_acq_overflow uses prim_intr_hw IntrT Status")
+        check = out["claim_check"]
+        self.assertTrue(check["checked"])
+        self.assertTrue(check["ok"])
+        self.assertFalse(check["claim_unverified"])
+        self.assertEqual(out["task"]["claim_check"]["status"], "ok")
+        extras = out["memory_item"]["extras"]
+        self.assertFalse(extras["claim_unverified"])
+
+    def test_fabricated_absence_claim_warns_not_blocks(self):
+        # The loop-test failure: real citation, fabricated claim.
+        out = self.tasks.archive(
+            "t1", self.mem, path="rtl/i2c_core.sv", start_line=814,
+            end_line=817, chunk_store=_claim_store(),
+            conclusion="intr_hw_acq_overflow is missing IntrT Status")
+        check = out["claim_check"]
+        self.assertEqual(check["status"], "warning")
+        self.assertTrue(check["claim_unverified"])
+        self.assertTrue(any("absence" in w for w in check["warnings"]))
+        # Archiving still happened (observe-only).
+        self.assertEqual(len(self.mem.items), 1)
+        self.assertTrue(out["memory_item"]["extras"]["claim_unverified"])
+
+    def test_bad_citation_and_low_overlap_warn(self):
+        check = check_claim("acq_stretch tx_stretch handshake",
+                            "rtl/nope.sv", 1, 9, _claim_store())
+        self.assertEqual(check["status"], "warning")
+        check = check_claim("acq_stretch tx_stretch handshake",
+                            "rtl/i2c_core.sv", 814, 817, _claim_store())
+        self.assertEqual(check["status"], "warning")
+        self.assertLess(check["identifier_overlap"], 0.5)
+        check = check_claim("intr_hw_acq_overflow", "rtl/i2c_core.sv",
+                            9000, 9010, _claim_store())
+        self.assertTrue(any("outside indexed range" in w
+                            for w in check["warnings"]))
+
+    def test_unchecked_without_index(self):
+        out = self.tasks.archive(
+            "t1", self.mem, path="rtl/i2c_core.sv", start_line=814,
+            end_line=817, conclusion="intr_hw_acq_overflow fixed")
+        check = out["claim_check"]
+        self.assertFalse(check["checked"])
+        self.assertEqual(check["status"], "unchecked")
+        self.assertTrue(check["claim_unverified"])
+        self.assertEqual(len(self.mem.items), 1)
 
 
 if __name__ == "__main__":

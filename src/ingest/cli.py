@@ -383,10 +383,14 @@ def _cmd_task(args) -> None:
             tid = _task_id(args)
             if not tid or not args.path or args.start_line is None or args.end_line is None:
                 raise SystemExit("--task-archive requires --task-id, --path, --start-line, --end-line")
+            chunk_store = None
+            index = getattr(args, "pack", None) or Path("data/index/i2c_chunks.jsonl")
+            if index and Path(index).is_file():
+                chunk_store = ChunkStore.load(Path(index))
             out = store.archive(tid, MemoryStore.load(_memory_path(args)),
                                 path=str(args.path), start_line=args.start_line,
                                 end_line=args.end_line, conclusion=args.text,
-                                title=args.title)
+                                title=args.title, chunk_store=chunk_store)
             print(json.dumps(out, ensure_ascii=False, indent=2))
         elif args.task_update:
             tid = _task_id(args)
@@ -400,10 +404,16 @@ def _cmd_task(args) -> None:
             if args.next_step:
                 delta["next_step"] = args.next_step
             if args.tried:
-                delta["tried"] = {"approach": args.tried, "result": args.result or "unknown"}
+                # JSON object/array strings are parsed server-side;
+                # plain text keeps the round result as the entry result.
+                delta["tried"] = (args.tried if args.tried.lstrip()[:1] in "{["
+                                  else {"approach": args.tried,
+                                        "result": args.result or "unknown"})
             if args.rejected:
-                delta["rejected"] = {"approach": args.rejected,
-                                     "reason": args.rejected_reason}
+                delta["rejected"] = (args.rejected
+                                     if args.rejected.lstrip()[:1] in "{["
+                                     else {"approach": args.rejected,
+                                           "reason": args.rejected_reason})
             if args.result:
                 delta["result"] = args.result
             for key, val in (("tool", args.failure_tool),
@@ -568,8 +578,8 @@ def main() -> None:
     parser.add_argument("--task-goal", type=str, default="", help="Task goal for --task-create")
     parser.add_argument("--task-status", choices=TASK_STATUSES, default=None, help="Task status filter/update")
     parser.add_argument("--next-step", type=str, default="", help="Task next step")
-    parser.add_argument("--tried", type=str, default="", help="Approach tried (task update)")
-    parser.add_argument("--rejected", type=str, default="", help="Rejected approach (task update)")
+    parser.add_argument("--tried", type=str, default="", help="Approach tried (task update; plain text or JSON object/array)")
+    parser.add_argument("--rejected", type=str, default="", help="Rejected approach (task update; plain text or JSON object/array)")
     parser.add_argument("--rejected-reason", type=str, default="", help="Why the approach was rejected")
     parser.add_argument("--result", choices=("packed", "pass", "fail", "unknown"), default=None, help="Round result (task update)")
     parser.add_argument("--failure-tool", type=str, default="", help="Failure signature: tool name")

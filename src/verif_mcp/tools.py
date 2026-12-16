@@ -629,10 +629,11 @@ class VerifTools:
     # --- Stage 6 task-level state/accounting (observe-only) ---
     def task_create(self, goal: str, tier: str = "lookup",
                     task_id: str | None = None,
-                    next_step: str = "") -> dict[str, Any]:
+                    next_step: str = "", tried: Any = None,
+                    rejected: Any = None) -> dict[str, Any]:
         state = self._task_store().create(
             goal, tier=tier or "lookup", task_id=task_id or None,
-            next_step=next_step or "")
+            next_step=next_step or "", tried=tried, rejected=rejected)
         state["tasks_dir"] = str(self.tasks)
         return state
 
@@ -654,7 +655,11 @@ class VerifTools:
     def task_archive(self, task_id: str, *, path: str, start_line: int,
                      end_line: int, conclusion: str = "",
                      title: str = "") -> dict[str, Any]:
+        # Claim spot check against the chunk index when one exists;
+        # without an index the archive is marked unchecked, not blocked.
+        chunk_store = self._chunk_store() if self.index.is_file() else None
         return self._task_store().archive(
             task_id, self._memory_store(), path=path,
             start_line=int(start_line), end_line=int(end_line),
-            conclusion=conclusion or "", title=title or "")
+            conclusion=conclusion or "", title=title or "",
+            chunk_store=chunk_store)

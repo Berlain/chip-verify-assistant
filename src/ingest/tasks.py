@@ -101,6 +101,123 @@ def _norm_class(value: Any) -> str:
     return _norm_text(value)
 
 
+def _parse_json_delta(field: str, text: str) -> Any:
+    """Parse a JSON-object/array string delta; bad JSON errors by field.
+
+    Models sometimes send tried/rejected as a JSON-encoded string
+    instead of an object (seen in the 2026-12-16 dsh debug loop test).
+    Accept and parse it; a string that looks like JSON but does not
+    parse is an explicit error naming the field, never stored as text.
+    """
+    try:
+        return json.loads(text)
+    except json.JSONDecodeError as exc:
+        raise TaskError(
+            f"{field} looks like JSON but does not parse: {exc}; send an "
+            'object like {"approach": "..."} or plain text') from exc
+
+
+def _delta_rows(field: str, value: Any) -> list[Any]:
+    """Normalise a tried/rejected delta to a list of raw rows.
+
+    Accepts an object, an array of objects/text, a JSON string of
+    either, or plain text (one approach). Anything else errors.
+    """
+    if isinstance(value, Mapping):
+        return [value]
+    if isinstance(value, (list, tuple)):
+        rows: list[Any] = []
+        for item in value:
+            rows.extend(_delta_rows(field, item))
+        return rows
+    if isinstance(value, str):
+        text = value.strip()
+        if not text:
+            return []
+        if text[0] in "{[":
+            return _delta_rows(field, _parse_json_delta(field, text))
+        return [text]
+    raise TaskError(
+        f"{field} must be an object, an array, a JSON string or plain "
+        f"text, got {type(value).__name__}")
+
+
+def _approach_of(field: str, row: Any) -> tuple[str, Mapping[str, Any]]:
+    """(approach text, source mapping) for one tried/rejected row."""
+    if isinstance(row, str):
+        return row.strip(), {}
+    if isinstance(row, Mapping):
+        approach = str(row.get("approach") or row.get("summary") or "").strip()
+        # Legacy degradation: a JSON string stored as the approach text.
+        if approach[:1] in ("{", "["):
+            try:
+                parsed = json.loads(approach)
+            except json.JSONDecodeError:
+                parsed = None
+            if isinstance(parsed, Mapping) and (
+                    parsed.get("approach") or parsed.get("summary")):
+                merged = {**parsed, **{k: v for k, v in row.items()
+                                        if k not in ("approach", "summary")
+                                        and v not in ("", None)}}
+                return str(parsed.get("approach")
+                           or parsed.get("summary")).strip(), merged
+        return approach, row
+    raise TaskError(
+        f"{field} entries must be objects or text, "
+        f"got {type(row).__name__}")
+
+
+def normalize_tried(value: Any, *, round_no: int = 0) -> list[dict[str, Any]]:
+    entries = []
+    for row in _delta_rows("tried", value):
+        approach, src = _approach_of("tried", row)
+        if not approach:
+            raise TaskError("tried.approach is required")
+        entries.append({
+            "approach": approach,
+            "result": str(src.get("result") or "unknown"),
+            "round": int(src.get("round") or round_no),
+        })
+    return entries
+
+
+def normalize_rejected(value: Any) -> list[dict[str, Any]]:
+    entries = []
+    for row in _delta_rows("rejected", value):
+        approach, src = _approach_of("rejected", row)
+        if not approach:
+            raise TaskError("rejected.approach is required")
+        entries.append({
+            "approach": approach,
+            "reason": str(src.get("reason") or "").strip(),
+        })
+    return entries
+
+
+def _compat_rows(state: dict[str, Any]) -> None:
+    """Convert legacy text-form tried/rejected rows on read.
+
+    State files written before tolerant parsing may hold plain strings
+    or JSON strings stored as approach text with an empty reason.
+    Reading converts them to structured rows; the next save persists
+    the converted form. Unparseable legacy text stays as approach text
+    (read path never errors on old files).
+    """
+    for field, normalize in (("tried", normalize_tried),
+                             ("rejected", normalize_rejected)):
+        rows = state.get(field) or []
+        converted: list[dict[str, Any]] = []
+        for row in rows:
+            try:
+                converted.extend(normalize(row))
+            except TaskError:
+                converted.append(
+                    {"approach": str(row), "result": "unknown", "round": 0}
+                    if field == "tried" else
+                    {"approach": str(row), "reason": ""})
+        state[field] = converted
+
+
 def failure_signature(
     *,
     tool: str = "",
@@ -262,6 +379,127 @@ def task_summary_text(state: Mapping[str, Any], max_tokens: int) -> str:
     return text
 
 
+# --- Archive claim check (observe-only, never blocks archiving) ---
+#
+# The 2026-12-16 dsh debug loop archived a conclusion whose citation
+# lines were real but whose claim about them was fabricated. This
+# deterministic check cannot prove a claim true; it flags the cheap
+# failure modes: citation path/line range absent from the index,
+# claim identifiers absent from the cited lines, and absence claims
+# ("X is missing") where X is present in the cited lines. Warnings
+# only mark claim_unverified; archiving always proceeds.
+
+_CLAIM_IDENT_RE = re.compile(r"[A-Za-z_][A-Za-z0-9_]{2,}")
+_CLAIM_CITATION_RE = re.compile(
+    r"([A-Za-z0-9_][A-Za-z0-9_./-]*\.[A-Za-z]{1,8}):(\d+)(?:-(\d+))?")
+_ABSENCE_RE = re.compile(
+    r"\b(missing|lacks?|lacking|absent|without|does not have|"
+    r"doesn't have|not connected|not present|no connection)\b|缺少|缺失|没有|未连接",
+    re.IGNORECASE)
+_CLAIM_STOPWORDS = {
+    "the", "and", "for", "with", "from", "that", "this", "task", "done",
+    "rounds", "tokens", "tried", "approach", "result", "conclusion",
+    "because", "when", "then", "into", "after", "before", "round",
+}
+
+
+def _claim_identifiers(text: str) -> list[str]:
+    """Signal-like identifiers in a claim (deterministic, ordered)."""
+    seen: list[str] = []
+    for tok in _CLAIM_IDENT_RE.findall(text or ""):
+        if tok.lower() in _CLAIM_STOPWORDS or tok in seen:
+            continue
+        if "_" in tok or any(c.isupper() for c in tok[1:]) or tok.isupper():
+            seen.append(tok)
+    if seen:
+        return seen
+    for tok in _CLAIM_IDENT_RE.findall(text or ""):
+        if len(tok) >= 4 and tok.lower() not in _CLAIM_STOPWORDS \
+                and tok not in seen:
+            seen.append(tok)
+    return seen
+
+
+def check_claim(conclusion: str, path: str, start_line: int,
+                end_line: int, chunk_store: Any = None) -> dict[str, Any]:
+    """Deterministic citation/claim spot check; markers only.
+
+    Checks the archive citation plus any inline ``path:start-end``
+    citations in the conclusion against the chunk index. Without an
+    index the result is ``unchecked`` with the reason stated.
+    """
+    citations = [(path, int(start_line), int(end_line))]
+    for m in _CLAIM_CITATION_RE.finditer(conclusion or ""):
+        cite = (m.group(1), int(m.group(2)),
+                int(m.group(3)) if m.group(3) else int(m.group(2)))
+        if cite not in citations:
+            citations.append(cite)
+    base: dict[str, Any] = {
+        "checked": False, "ok": None, "status": "unchecked",
+        "claim_unverified": True, "warnings": [], "citations": [],
+        "identifiers_checked": [], "identifiers_found": [],
+        "identifier_overlap": None, "observe_only": True,
+    }
+    chunks = list(getattr(chunk_store, "chunks", None) or [])
+    if chunk_store is None or not chunks:
+        base["warnings"] = ["no chunk index available; claim unchecked"]
+        return base
+    identifiers = _claim_identifiers(conclusion)
+    cited_text_parts: list[str] = []
+    warnings: list[str] = []
+    for cite_path, cite_start, cite_end in citations:
+        rows = [c for c in chunks if c.path == cite_path]
+        entry: dict[str, Any] = {
+            "path": cite_path, "start_line": cite_start,
+            "end_line": cite_end, "in_index": bool(rows),
+            "line_range_ok": False,
+        }
+        if not rows:
+            warnings.append(f"citation path not in index: {cite_path}")
+        else:
+            lo = min(c.start_line for c in rows)
+            hi = max(c.end_line for c in rows)
+            entry["indexed_range"] = [lo, hi]
+            entry["line_range_ok"] = cite_start >= 1 and cite_start <= hi \
+                and cite_end >= cite_start and cite_end >= lo
+            if not entry["line_range_ok"]:
+                warnings.append(
+                    f"citation line range {cite_path}:{cite_start}-{cite_end} "
+                    f"outside indexed range {lo}-{hi}")
+            cited_text_parts.extend(
+                c.text for c in rows
+                if c.start_line <= cite_end and c.end_line >= cite_start)
+        base["citations"].append(entry)
+    cited_text = "\n".join(cited_text_parts)
+    found = [i for i in identifiers
+             if re.search(rf"\b{re.escape(i)}\b", cited_text)]
+    overlap = (len(found) / len(identifiers)) if identifiers else None
+    if identifiers and cited_text and overlap is not None and overlap < 0.5:
+        warnings.append(
+            f"only {len(found)}/{len(identifiers)} claim identifiers appear "
+            f"in cited lines (missing: "
+            f"{', '.join(i for i in identifiers if i not in found)}); "
+            "citation may not support the claim")
+    # Absence claim contradicted by the cited lines themselves.
+    for m in _ABSENCE_RE.finditer(conclusion or ""):
+        window = conclusion[max(0, m.start() - 80): m.end() + 80]
+        for ident in identifiers:
+            if ident in window and ident in found:
+                warnings.append(
+                    f"claim asserts absence near '{m.group(0)}' but "
+                    f"'{ident}' is present in the cited lines; "
+                    "spot-check the claim against the source")
+                break
+    base.update({
+        "checked": True, "ok": not warnings,
+        "status": "ok" if not warnings else "warning",
+        "claim_unverified": bool(warnings), "warnings": warnings,
+        "identifiers_checked": identifiers, "identifiers_found": found,
+        "identifier_overlap": overlap,
+    })
+    return base
+
+
 class TaskStore:
     """JSON task-state files under one directory (default data/tasks/)."""
 
@@ -297,6 +535,8 @@ class TaskStore:
         tier: str = "lookup",
         task_id: str | None = None,
         next_step: str = "",
+        tried: Any = None,
+        rejected: Any = None,
     ) -> dict[str, Any]:
         if not (goal or "").strip():
             raise TaskError("task goal is required")
@@ -317,8 +557,8 @@ class TaskStore:
             "status": "active",
             "created_at": now,
             "updated_at": now,
-            "tried": [],
-            "rejected": [],
+            "tried": normalize_tried(tried) if tried else [],
+            "rejected": normalize_rejected(rejected) if rejected else [],
             "current_failure": None,
             "next_step": (next_step or "").strip(),
             "rounds": [],
@@ -340,6 +580,7 @@ class TaskStore:
             raise TaskError(
                 f"task state file is corrupt (task_id mismatch), "
                 f"refusing to overwrite: {path}")
+        _compat_rows(state)
         state["usage"] = usage_summary(state)
         return state
 
@@ -427,27 +668,12 @@ class TaskStore:
         if delta.get("stop_reason") is not None:
             state["stop_reason"] = str(delta["stop_reason"]).strip()
         if delta.get("tried"):
-            row = delta["tried"]
-            if isinstance(row, Mapping):
-                entry = {"approach": str(row.get("approach") or "").strip(),
-                         "result": str(row.get("result") or "unknown"),
-                         "round": len(state["rounds"])}
-            else:
-                entry = {"approach": str(row).strip(), "result": "unknown",
-                         "round": len(state["rounds"])}
-            if not entry["approach"]:
-                raise TaskError("tried.approach is required")
-            state["tried"].append(entry)
+            # Object, array, JSON string or plain text (tolerant:
+            # models sometimes JSON-encode the delta; bad JSON errors).
+            state["tried"].extend(normalize_tried(
+                delta["tried"], round_no=len(state["rounds"])))
         if delta.get("rejected"):
-            row = delta["rejected"]
-            if isinstance(row, Mapping):
-                entry = {"approach": str(row.get("approach") or "").strip(),
-                         "reason": str(row.get("reason") or "").strip()}
-            else:
-                entry = {"approach": str(row).strip(), "reason": ""}
-            if not entry["approach"]:
-                raise TaskError("rejected.approach is required")
-            state["rejected"].append(entry)
+            state["rejected"].extend(normalize_rejected(delta["rejected"]))
         if delta.get("memory_refs"):
             refs = delta["memory_refs"]
             if isinstance(refs, str):
@@ -503,6 +729,7 @@ class TaskStore:
         end_line: int,
         conclusion: str = "",
         title: str = "",
+        chunk_store: Any = None,
     ) -> dict[str, Any]:
         """Archive a finished task's summary into verification memory.
 
@@ -523,13 +750,22 @@ class TaskStore:
                 f"tried: {r.get('approach') if isinstance(r, Mapping) else r}"
                 for r in state.get("tried") or []) or "no approaches recorded")
         )
+        # Deterministic claim spot check (markers only, never blocks):
+        # citation existence does not prove the claim; warnings mark
+        # the archived conclusion claim_unverified for human review.
+        claim_check = check_claim(text, path, int(start_line),
+                                  int(end_line), chunk_store)
         item = memory_store.write(
             "conclusion", text, path, int(start_line), int(end_line),
             title=title or f"Task archive: {state.get('goal', '')}"[:120],
             tags=["task-archive", task_id],
-            extras={"task_id": task_id, "usage": usage},
+            extras={"task_id": task_id, "usage": usage,
+                    "claim_check": claim_check,
+                    "claim_unverified": claim_check["claim_unverified"]},
         )
         if item.item_id not in state["memory_refs"]:
             state["memory_refs"].append(item.item_id)
+        state["claim_check"] = claim_check
         saved = self._save(state)
-        return {"task": saved, "memory_item": item.to_record()}
+        return {"task": saved, "memory_item": item.to_record(),
+                "claim_check": claim_check}
