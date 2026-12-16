@@ -8,6 +8,8 @@ from pathlib import Path
 _DEFAULT_INDEX = "data/index/i2c_chunks.jsonl"
 _DEFAULT_MEMORY = "data/memory/verif_memory.jsonl"
 _DEFAULT_TASKS = "data/tasks"
+_DEFAULT_REGISTRY = "configs/regress.toml"
+_DEFAULT_SIMRUN = "data/simrun"
 
 
 def project_root() -> Path:
@@ -38,3 +40,15 @@ def memory_path(root: Path | None = None) -> Path:
 def tasks_path(root: Path | None = None) -> Path:
     root = root or project_root()
     return _resolve(os.environ.get("VERIF_TASKS_DIR", _DEFAULT_TASKS), root)
+
+
+def registry_path(root: Path | None = None) -> Path:
+    root = root or project_root()
+    return _resolve(os.environ.get("VERIF_SIMRUN_REGISTRY",
+                                   _DEFAULT_REGISTRY), root)
+
+
+def simrun_path(root: Path | None = None) -> Path:
+    root = root or project_root()
+    return _resolve(os.environ.get("VERIF_SIMRUN_DIR", _DEFAULT_SIMRUN),
+                    root)

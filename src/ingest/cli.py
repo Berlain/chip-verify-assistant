@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import argparse
 import json
+import sys
 from pathlib import Path
 
 from .docs import chunk_html, chunk_markdown
@@ -435,6 +436,43 @@ def _cmd_task(args) -> None:
         raise SystemExit(str(exc)) from exc
 
 
+def _cmd_sim(args) -> None:
+    """Debug-loop A1 sim runner CLI; same implementation as MCP sim_run.
+
+    Only registered case/test ids are accepted -- no raw top/defines
+    back door for humans either; edit configs/regress.toml instead.
+    Exit code: 0 pass, 1 any non-pass run outcome, 2 usage/registry.
+    """
+    from simrun import SimError, SimRequest, doctor, load_and_run
+    from simrun.registry import find_registry_path
+
+    root = Path(__file__).resolve().parents[2]
+    if args.sim_doctor:
+        out = doctor()
+        registry = args.sim_registry or find_registry_path(root)
+        out["registry"] = str(registry)
+        out["registry_exists"] = Path(registry).is_file()
+        print(json.dumps(out, ensure_ascii=False, indent=2))
+        return
+    if not args.case or not args.test:
+        raise SystemExit("--sim-run requires --case <case_id> --test <test_id>")
+    registry = args.sim_registry or find_registry_path(root)
+    try:
+        result = load_and_run(
+            SimRequest(case_id=args.case, test_id=args.test,
+                       timeout_s=args.sim_timeout,
+                       task_id=_task_id(args)),
+            root=root, registry_path=Path(registry),
+            work_root=root / "data" / "simrun",
+            task_store=_task_store(args) if _task_id(args) else None)
+    except SimError as exc:
+        print(str(exc), file=sys.stderr)
+        raise SystemExit(2) from exc
+    print(json.dumps(result.to_record(), ensure_ascii=False, indent=2))
+    if result.status != "pass":
+        raise SystemExit(1)
+
+
 def main() -> None:
     parser = argparse.ArgumentParser(
         description="Import specs and SystemVerilog into a cited chunk index, and manage verification memory."
@@ -586,7 +624,19 @@ def main() -> None:
     parser.add_argument("--failure-class", type=str, default="", help="Failure signature: failure class")
     parser.add_argument("--key-error", type=str, default="", help="Failure signature: key error/assertion")
     parser.add_argument("--output-tokens", type=int, default=None, help="Round output tokens (task update)")
+    parser.add_argument("--sim-doctor", action="store_true", help="Report sim tool availability/versions (Verilator/Icarus/cocotb) and the registry path")
+    parser.add_argument("--sim-run", action="store_true", help="Run one registered sim case/test (configs/regress.toml; ids only, no raw top/defines)")
+    parser.add_argument("--case", type=str, default="", help="Registered sim case id (with --sim-run)")
+    parser.add_argument("--test", type=str, default="", help="Registered sim test id within the case (with --sim-run)")
+    parser.add_argument("--sim-timeout", type=float, default=None, help="Per-phase sim timeout seconds; may only shrink the registered cap")
+    parser.add_argument("--sim-registry", type=Path, default=None, help="Sim registry TOML (default configs/regress.toml or VERIF_SIMRUN_REGISTRY)")
     args = parser.parse_args()
+
+    if args.sim_doctor or args.sim_run:
+        if args.pack or args.root is not None:
+            parser.error("--sim-run/--sim-doctor cannot be combined with --pack or an ingest root")
+        _cmd_sim(args)
+        return
 
     if args.accounting_report is not None:
         try:

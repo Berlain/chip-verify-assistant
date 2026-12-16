@@ -56,3 +56,6 @@ data/accounting/
 
 # Stage 6 task state (single-task working memory; never commit)
 data/tasks/
+
+# Debug-loop A1 sim runner work dirs (never commit)
+data/simrun/

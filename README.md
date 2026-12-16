@@ -90,7 +90,7 @@ PYTHONPATH=src python3 -m ingest.cli --memory-seed-samples
 
 ## 接入 Claude Code / DeepSeek Harness（本地 MCP）
 
-本仓库提供一个 **stdio MCP 服务**（标准库实现，无需安装 MCP SDK，也不访问外网）。工具包括 `search_chunks`、`pack_context`、`memory_search` / `memory_write` / `memory_list`、`get_budget`、`task_create` / `task_get` / `task_list` / `task_update` / `task_archive`。服务本身 **不会** 调用 Claude、DeepSeek 或任何云端模型；在公司离线环境里，由 harness 把打包上下文发给本地 qwen4-35b-A3B。
+本仓库提供一个 **stdio MCP 服务**（标准库实现，无需安装 MCP SDK，也不访问外网）。工具包括 `search_chunks`、`pack_context`、`memory_search` / `memory_write` / `memory_list`、`get_budget`、`task_create` / `task_get` / `task_list` / `task_update` / `task_archive`、`sim_doctor` / `sim_run`（调试闭环 A1 仿真运行器，见下）。服务本身 **不会** 调用 Claude、DeepSeek 或任何云端模型；在公司离线环境里，由 harness 把打包上下文发给本地 qwen4-35b-A3B。
 
 启动：
 
@@ -118,6 +118,15 @@ export QWEN_MODEL=qwen4-35b-A3B
 ```bash
 cd /path/to/verif-assistant
 PYTHONPATH=src python3 -m verif_mcp.smoke
+```
+
+## 仿真运行器（调试闭环 A1）
+
+`sim_run`（MCP）/ `--sim-run`（CLI）跑 `configs/regress.toml` 里注册的仿真用例：调用方只能选 `case_id`/`test_id`，工具（Verilator/Icarus/cocotb）、top、源码、test 入口与 defines 全部来自注册表，未注册 id 直接拒绝，原始 top/defines 不接受。每次运行把源码复制进隔离工作目录 `data/simrun/`（不进版本管理），原树只读；超时杀进程组，日志有大小上限，工具缺失明确报 `tool_missing` 不降级。判定防伪造：pass/fail 标记由 harness 注入的 wrapper 在 final 阶段带 per-run nonce 产生，源码预扫描拒绝标记串与白名单外 system task；退出码、scoreboard 文件、nonce 标记三方一致才判 pass，不一致标 `error`。testbench 契约：top 模块暴露 `integer simrun_checks` / `integer simrun_errors` 并在结束时 `$finish`（样例 `examples/simrun/counter/`，三工具冒烟用例已注册）。传 `task_id` 时单轮 sim 上限（注册表 `[limits]` 的 `sim_runs_per_round` / `sim_seconds_total`）运行前预扣、超限返回 `budget_exhausted`，且只写 sim 计数不写轮次（轮次归 harness 循环）。设计依据见 [docs/debug-loop-design.md](docs/debug-loop-design.md) 第 3 节；题集（A3）、限停判定全套（A5）、回归门禁（A6）尚未实现。
+
+```bash
+PYTHONPATH=src python3 -m ingest.cli --sim-doctor
+PYTHONPATH=src python3 -m ingest.cli --sim-run --case counter --test icarus_smoke
 ```
 
 ## 离线部署与验收
