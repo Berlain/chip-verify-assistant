@@ -97,8 +97,12 @@ def run() -> int:
         env["VERIF_INDEX"] = str(index)
         env["VERIF_MEMORY"] = str(smoke_memory)
         # Deterministic budget behaviour regardless of the caller's shell.
-        for var in ("VERIF_BUDGET_TIER", "VERIF_BUDGET_MAX_TIER", "VERIF_BUDGET_CONFIG"):
+        for var in ("VERIF_BUDGET_TIER", "VERIF_BUDGET_MAX_TIER", "VERIF_BUDGET_CONFIG",
+                    "VERIF_ACCOUNTING"):
             env.pop(var, None)
+        # Stage 5 accounting goes to the smoke temp dir, never the repo data/.
+        smoke_accounting = tmp / "pack_usage.jsonl"
+        env["VERIF_ACCOUNTING_PATH"] = str(smoke_accounting)
 
         proc = subprocess.Popen(
             [sys.executable, "-m", "verif_mcp"],
@@ -284,6 +288,9 @@ def run() -> int:
                 raise SmokeError(f"get_budget hard top wrong: {budget}")
             if budget.get("default_tier") != "lookup" or budget.get("input_budget") != 32000:
                 raise SmokeError(f"get_budget default wrong: {budget}")
+            accounting = budget.get("accounting") or {}
+            if accounting.get("enabled") is not True or not accounting.get("observe_only"):
+                raise SmokeError(f"get_budget accounting wrong: {accounting}")
             print(f"get_budget ok: default={budget['default_tier']} tiers={sorted(tiers)}")
 
             debug_pack, err, raw = _call_tool(
@@ -308,6 +315,16 @@ def run() -> int:
             if "STRETCH_TIMEOUT" not in (debug_pack.get("log_text") or ""):
                 raise SmokeError("debug log_text missing failure evidence")
             print("pack_context tier=debug ok: 128K, log bucket filled with citations, stable assembly order")
+            if not debug_pack.get("accounting_recorded") or debug_pack.get("accounting_warning"):
+                raise SmokeError(f"debug pack accounting wrong: {debug_pack}")
+            records = [json.loads(line) for line in
+                       smoke_accounting.read_text(encoding="utf-8").splitlines() if line.strip()]
+            if not records or any(r.get("entrypoint") != "mcp" for r in records):
+                raise SmokeError(f"accounting records wrong: {records}")
+            if not any(r.get("tier") == "debug" and r["buckets"]["log"]["used"] > 0
+                       for r in records):
+                raise SmokeError(f"accounting debug record missing: {records}")
+            print(f"accounting ok: {len(records)} mcp pack records, counts only")
 
             _, err, raw = _call_tool(
                 proc, "pack_context",

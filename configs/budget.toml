@@ -13,3 +13,7 @@
 # default_tier = "lookup"   # lookup | locate | debug
 # max_tier = "debug"        # site ceiling; higher requests downgrade
                             # and are marked tier_capped, not rejected
+
+# Stage 5 accounting is environment-controlled, not a field here:
+# VERIF_ACCOUNTING=off disables, VERIF_ACCOUNTING_PATH moves the JSONL file
+# (default data/accounting/pack_usage.jsonl, not version-controlled).

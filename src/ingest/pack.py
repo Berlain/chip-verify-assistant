@@ -338,6 +338,9 @@ class PackedContext:
     log_items: list[PackedLogItem] = field(default_factory=list)
     dropped_log: list[DroppedLogItem] = field(default_factory=list)
     log_text: str = ""
+    # Stage 5 observe-only accounting outcome; never affects the pack.
+    accounting_recorded: bool = False
+    accounting_warning: str | None = None
 
     def summary(self) -> dict[str, Any]:
         return {
@@ -371,6 +374,8 @@ class PackedContext:
             "dropped_log": len(self.dropped_log),
             "log_truncated": self.log_truncated,
             "dropped_log_items": [asdict(d) for d in self.dropped_log],
+            "accounting_recorded": self.accounting_recorded,
+            "accounting_warning": self.accounting_warning,
         }
 
     def to_record(self) -> dict[str, Any]:
@@ -400,6 +405,9 @@ def pack_context(
     memory_store: MemoryStore | None = None,
     memory_k: int = 32,
     log_sources: Iterable[Any] | None = None,
+    entrypoint: str = "library",
+    accounting: bool | None = None,
+    accounting_path: Any = None,
 ) -> PackedContext:
     """Retrieve (unless an explicit chunk list is the only input) and pack to budget.
 
@@ -412,6 +420,11 @@ def pack_context(
     accounted from memory. Logs require an explicit debug request; a site
     max_tier downgrade drops them with an explicit marker instead of
     failing the pack. Raw waveforms are rejected.
+
+    Stage 5: one observe-only accounting record per pack (see
+    ingest.accounting; VERIF_ACCOUNTING=off disables). Accounting never
+    changes the pack result; a write failure surfaces as
+    summary()["accounting_warning"] instead of failing the pack.
     """
     if not query and chunks is None:
         raise ValueError("pack_context requires a query or an explicit chunk list")
@@ -523,7 +536,7 @@ def pack_context(
         log_truncated = bucket.truncated
         log_text = bucket.text
 
-    return PackedContext(
+    result = PackedContext(
         query=query,
         items=items,
         packed_tokens=packed_tokens,
@@ -555,3 +568,12 @@ def pack_context(
         dropped_log=dropped_log,
         log_text=log_text,
     )
+    from .accounting import record_pack
+
+    recorded, warning = record_pack(
+        result.summary(), entrypoint,
+        enabled=accounting, path=accounting_path,
+    )
+    result.accounting_recorded = recorded
+    result.accounting_warning = warning
+    return result

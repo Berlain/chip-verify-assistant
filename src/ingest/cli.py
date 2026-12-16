@@ -16,6 +16,7 @@ from .memory import (
     seed_sample_memory,
 )
 from .testplan import chunk_testplan
+from .accounting import AccountingConfigError, accounting_path, format_report
 from .budget_config import BudgetConfigError, resolve_budget_config
 from .pack import DEFAULT_CANDIDATE_K, DEFAULT_INPUT_BUDGET, MAX_INPUT_BUDGET, TIERS, pack_context
 from .stepwise import DEFAULT_MAX_FOLLOWUPS, pack_context_stepwise
@@ -470,7 +471,26 @@ def main() -> None:
         default=DEFAULT_MAX_FOLLOWUPS,
         help=f"Maximum follow-up packs after the first pack (default {DEFAULT_MAX_FOLLOWUPS}; only with --stepwise)",
     )
+    parser.add_argument(
+        "--no-accounting", action="store_true",
+        help="Do not append a stage 5 usage-accounting record for this pack "
+             "(default: accounting on; VERIF_ACCOUNTING=off also disables)",
+    )
+    parser.add_argument(
+        "--accounting-report", nargs="?", const="", default=None, metavar="PATH",
+        help="Print the stage 5 accounting distribution (tier mix, tokens, "
+             "capped/clamped, log truncation, by day) and exit; optional "
+             "PATH overrides VERIF_ACCOUNTING_PATH / the default file",
+    )
     args = parser.parse_args()
+
+    if args.accounting_report is not None:
+        try:
+            target = accounting_path(args.accounting_report or None)
+        except AccountingConfigError as exc:
+            parser.error(str(exc))
+        print(format_report(target))
+        return
 
     memory_cmds = (
         args.memory_write,
@@ -550,6 +570,8 @@ def main() -> None:
                     memory_k=args.memory_k,
                     max_followups=args.max_followups,
                     log_sources=log_sources or None,
+                    entrypoint="cli-stepwise",
+                    accounting=False if args.no_accounting else None,
                 )
             except ValueError as exc:
                 parser.error(str(exc))
@@ -570,6 +592,8 @@ def main() -> None:
                 memory_store=_resolve_pack_memory(args),
                 memory_k=args.memory_k,
                 log_sources=log_sources or None,
+                entrypoint="cli",
+                accounting=False if args.no_accounting else None,
             )
         except ValueError as exc:
             parser.error(str(exc))
