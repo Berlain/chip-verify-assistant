@@ -393,6 +393,52 @@ def _tool_schemas() -> list[dict[str, Any]]:
                 "required": ["task_id", "path", "start_line", "end_line"],
             },
         },
+        {
+            "name": "sim_doctor",
+            "description": (
+                "Report simulation tool availability and versions "
+                "(Verilator, Icarus, cocotb) plus the sim registry path. "
+                "Missing tools are reported explicitly; sim_run never "
+                "silently downgrades to another tool."
+            ),
+            "inputSchema": {"type": "object", "properties": {},
+                            "additionalProperties": False},
+        },
+        {
+            "name": "sim_run",
+            "description": (
+                "Run one registered simulation case/test from "
+                "configs/regress.toml in an isolated work directory "
+                "(data/simrun/). Select by case_id/test_id only: tool, "
+                "top, sources, test entry and defines come from the "
+                "registry and cannot be supplied by the caller; "
+                "unknown ids are rejected. timeout_s may only shrink "
+                "the registered cap. The verdict needs three-way "
+                "agreement (exit code, scoreboard file, per-run nonce "
+                "marker from the harness wrapper); disagreement is "
+                "status=error, never a guessed pass. Returns a summary "
+                "plus relative log paths and a capped log excerpt, not "
+                "the full log. With task_id, single-round sim limits "
+                "are pre-charged (budget_exhausted before running) and "
+                "only sim counters are written -- rounds stay with "
+                "the harness loop, so still task_update the outcome."
+            ),
+            "inputSchema": {
+                "type": "object",
+                "properties": {
+                    "case_id": {"type": "string",
+                                "description": "Registered case id from configs/regress.toml"},
+                    "test_id": {"type": "string",
+                                "description": "Registered test id within the case"},
+                    "timeout_s": {"type": "number",
+                                  "description": "Optional per-phase timeout; may only shrink the registered cap"},
+                    "task_id": {"type": "string",
+                                "description": "Optional task id for sim counters / single-round limits"},
+                },
+                "required": ["case_id", "test_id"],
+                "additionalProperties": False,
+            },
+        },
     ]
 
 
@@ -441,6 +487,25 @@ def _error(req_id: Any, code: int, message: str) -> dict[str, Any]:
 
 def _result(req_id: Any, result: Any) -> dict[str, Any]:
     return {"jsonrpc": "2.0", "id": req_id, "result": result}
+
+
+def _no_extra_args(tool: str, args: dict[str, Any]) -> None:
+    if args:
+        raise ValueError(
+            f"{tool}: unknown field(s) {sorted(args)}; this tool takes "
+            "no arguments")
+    return None
+
+
+def _sim_run_args(svc: VerifTools, args: dict[str, Any]) -> dict[str, Any]:
+    # H2: reject raw top/test/defines (or anything unregistered) at the
+    # tool boundary; the caller only selects registered ids.
+    from simrun import SimRequest
+
+    request = SimRequest.from_mapping(args)
+    return svc.sim_run(case_id=request.case_id, test_id=request.test_id,
+                       timeout_s=request.timeout_s,
+                       task_id=request.task_id)
 
 
 def bind_tools(svc: VerifTools) -> dict[str, ToolHandler]:
@@ -534,6 +599,9 @@ def bind_tools(svc: VerifTools) -> dict[str, ToolHandler]:
             task_id=args.get("task_id", "") or "",
             **{k: v for k, v in args.items() if k != "task_id"},
         ),
+        "sim_doctor": lambda args: _no_extra_args("sim_doctor", args)
+        or svc.sim_doctor(),
+        "sim_run": lambda args: _sim_run_args(svc, args),
         "task_archive": lambda args: svc.task_archive(
             task_id=args.get("task_id", "") or "",
             path=args.get("path", "") or "",

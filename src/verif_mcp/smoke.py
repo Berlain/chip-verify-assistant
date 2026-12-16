@@ -105,6 +105,8 @@ def run() -> int:
         env["VERIF_ACCOUNTING_PATH"] = str(smoke_accounting)
         # Stage 6 task state goes to the smoke temp dir too.
         env["VERIF_TASKS_DIR"] = str(tmp / "tasks")
+        # A1 sim runner work dirs go to the smoke temp dir too.
+        env["VERIF_SIMRUN_DIR"] = str(tmp / "simrun")
 
         proc = subprocess.Popen(
             [sys.executable, "-m", "verif_mcp"],
@@ -131,7 +133,8 @@ def run() -> int:
 
             listed = _rpc(proc, "tools/list", {}, req_id=2)
             names = [t["name"] for t in (listed.get("result") or {}).get("tools") or []]
-            expected = {"search_chunks", "pack_context", "pack_context_stepwise", "memory_search", "memory_write", "memory_list", "memory_ingest_log", "get_budget", "task_create", "task_get", "task_list", "task_update", "task_archive"}
+            expected = {"search_chunks", "pack_context", "pack_context_stepwise", "memory_search", "memory_write", "memory_list", "memory_ingest_log", "get_budget", "task_create", "task_get", "task_list", "task_update", "task_archive",
+                       "sim_doctor", "sim_run"}
             missing = expected - set(names)
             if missing:
                 raise SmokeError(f"tools/list missing {missing}; got {names}")
@@ -400,6 +403,38 @@ def run() -> int:
                         "ok", "warning", "unchecked"):
                 raise SmokeError(f"archive claim_check missing: {raw}")
             print("task tools ok: create/pack-round/update/list/archive, observe-only")
+
+            # A1 sim runner: doctor reports tools honestly; an
+            # unregistered case is rejected; raw top is rejected;
+            # the registered counter smoke either passes (tool
+            # present) or reports tool_missing (CI without EDA tools).
+            doctor, err, raw = _call_tool(proc, "sim_doctor", {}, 21)
+            if err or set(doctor.get("tools") or {}) != {
+                    "verilator", "icarus", "cocotb"}:
+                raise SmokeError(f"sim_doctor failed: {raw}")
+            print(f"sim_doctor ok: "
+                  f"{ {k: v['available'] for k, v in doctor['tools'].items()} }")
+            _, err, raw = _call_tool(
+                proc, "sim_run",
+                {"case_id": "nope", "test_id": "x"}, 22)
+            if not err or "unregistered" not in raw:
+                raise SmokeError(f"unregistered sim case should error: {raw}")
+            _, err, raw = _call_tool(
+                proc, "sim_run",
+                {"case_id": "counter", "test_id": "icarus_smoke",
+                 "top": "evil"}, 23)
+            if not err or "unknown field" not in raw:
+                raise SmokeError(f"raw top should be rejected: {raw}")
+            sim, err, raw = _call_tool(
+                proc, "sim_run",
+                {"case_id": "counter", "test_id": "icarus_smoke",
+                 "task_id": "smoke-task"}, 24)
+            if err or sim.get("status") not in ("pass", "tool_missing"):
+                raise SmokeError(f"sim_run counter smoke failed: {raw}")
+            if sim.get("status") == "pass" and (
+                    (sim.get("verdict") or {}).get("marker") != "pass"):
+                raise SmokeError(f"sim_run verdict wrong: {raw}")
+            print(f"sim_run ok: counter/icarus_smoke status={sim.get('status')}")
 
             print("\nSMOKE TEST PASSED")
             return 0

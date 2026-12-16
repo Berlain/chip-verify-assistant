@@ -1,0 +1,52 @@
+# Registered sim cases for simrun (debug-loop design section 3.1).
+#
+# The model/harness only selects case_id/test_id via MCP sim_run or
+# CLI --sim-run --case/--test. Tool, top, sources, test entry and
+# defines come from this file only; unknown ids are rejected and raw
+# top/defines from the caller are never accepted. Edit this file by
+# hand (human, out of band) to register real cases.
+#
+# defines must be listed in the case allowed_defines whitelist;
+# macros that change functional semantics (SYNTHESIS, assert-off
+# switches, ...) are rejected by the loader even if listed.
+
+[limits]
+timeout_cap_s = 300
+log_max_bytes = 1048576
+# Single-round limits (H5), enforced by pre-charge when sim_run is
+# given a task_id. Uncomment to enable; unset means observe-only.
+# sim_runs_per_round = 8
+# sim_seconds_total = 1800
+
+[cases.counter]
+description = "Self-written counter smoke case (A1 chain proof)"
+sources = [
+  "examples/simrun/counter/rtl/counter.sv",
+  "examples/simrun/counter/tb/tb_counter.sv",
+]
+allowed_defines = ["COUNTER_WIDTH"]
+
+[cases.counter.tests.verilator_smoke]
+tool = "verilator"
+top = "tb_counter"
+test = "counter_smoke"
+timeout_cap_s = 120
+log_policy = "raw"
+defines = { COUNTER_WIDTH = "8" }
+
+[cases.counter.tests.icarus_smoke]
+tool = "icarus"
+top = "tb_counter"
+test = "counter_smoke"
+timeout_cap_s = 60
+log_policy = "raw"
+defines = { COUNTER_WIDTH = "8" }
+
+[cases.counter.tests.cocotb_smoke]
+tool = "cocotb"
+top = "counter"
+test = "test_counter"
+timeout_cap_s = 120
+log_policy = "raw"
+sources = ["examples/simrun/counter/tb/test_counter.py"]
+defines = { COUNTER_WIDTH = "8" }

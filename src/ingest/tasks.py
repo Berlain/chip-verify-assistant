@@ -20,6 +20,7 @@ is an explicit error, never silently overwritten.
 
 from __future__ import annotations
 
+import contextlib
 import json
 import os
 import re
@@ -50,6 +51,19 @@ _WS_RE = re.compile(r"\s+")
 
 class TaskError(ValueError):
     """Invalid task id / state / delta; message names the problem."""
+
+
+class BudgetExhaustedError(TaskError):
+    """A single-round sim limit would be exceeded (debug loop H5).
+
+    Carries the usage/limit numbers so callers can return them without
+    re-reading state. Raised before anything runs: reserve-then-run,
+    never run-then-judge.
+    """
+
+    def __init__(self, message: str, info: dict[str, Any]) -> None:
+        super().__init__(message)
+        self.info = info
 
 
 def validate_task_id(task_id: Any) -> str:
@@ -307,6 +321,10 @@ def usage_summary(state: Mapping[str, Any]) -> dict[str, Any]:
         "consecutive_same_signature": consecutive,
         "no_progress": consecutive >= NO_PROGRESS_ROUNDS,
         "observe_only": True,
+        # Debug-loop A1: sim counts are a separate ledger from tokens
+        # and rounds (M1). sim_run writes only these counters.
+        "sim_runs": int((state.get("sim") or {}).get("runs") or 0),
+        "sim_seconds": float((state.get("sim") or {}).get("seconds") or 0),
     }
 
 
@@ -562,6 +580,9 @@ class TaskStore:
             "current_failure": None,
             "next_step": (next_step or "").strip(),
             "rounds": [],
+            "sim": {"runs": 0, "seconds": 0.0, "reserved_runs": 0,
+                    "reserved_seconds": 0.0, "by_round": {},
+                    "last_signature": "", "last_status": ""},
             "memory_refs": [],
             "stop_reason": "",
         })
@@ -603,6 +624,106 @@ class TaskStore:
                         "updated_at": state.get("updated_at", ""),
                     })
         return rows
+
+    @contextlib.contextmanager
+    def _locked(self, task_id: str):
+        """Exclusive lock around read-modify-write of one task file.
+
+        Judge-and-charge must be one writer (H5): reserve checks the
+        single-round limits and records the reservation under this lock,
+        so parallel sim_run calls cannot double-spend a round budget.
+        """
+        self.dir.mkdir(parents=True, exist_ok=True)
+        lock_path = self.dir / f"{validate_task_id(task_id)}.lock"
+        handle = open(lock_path, "a+", encoding="utf-8")
+        try:
+            try:
+                import fcntl
+                fcntl.flock(handle.fileno(), fcntl.LOCK_EX)
+            except (ImportError, OSError):
+                pass  # non-POSIX fallback: atomic rename still applies
+            yield
+        finally:
+            handle.close()
+
+    def reserve_sim(
+        self,
+        task_id: str,
+        *,
+        reserve_seconds: float,
+        sim_runs_per_round: int | None = None,
+        sim_seconds_total: float | None = None,
+    ) -> dict[str, Any]:
+        """Pre-charge one sim run against the single-round limits (H5).
+
+        Writes only sim counters (M1): rounds, tried/rejected and token
+        accounting stay with the harness loop. The current round is the
+        harness-written round count (at least 1 before the first pack).
+        Raises BudgetExhaustedError before anything runs.
+        """
+        with self._locked(task_id):
+            state = self.get(task_id)
+            sim = state.setdefault("sim", {})
+            by_round = sim.setdefault("by_round", {})
+            round_no = max(1, len(state.get("rounds") or []))
+            row = by_round.setdefault(str(round_no),
+                                      {"runs": 0, "seconds": 0.0})
+            reserved_runs = int(sim.get("reserved_runs") or 0)
+            reserved_seconds = float(sim.get("reserved_seconds") or 0)
+            info = {
+                "round": round_no,
+                "sim_runs_this_round": int(row.get("runs") or 0),
+                "sim_runs_per_round": sim_runs_per_round,
+                "sim_seconds_total_used": float(sim.get("seconds") or 0),
+                "sim_seconds_total_limit": sim_seconds_total,
+            }
+            if (sim_runs_per_round is not None
+                    and int(row.get("runs") or 0) + reserved_runs
+                    >= sim_runs_per_round):
+                raise BudgetExhaustedError(
+                    f"budget_exhausted: sim_runs_per_round "
+                    f"{sim_runs_per_round} reached in round {round_no}", info)
+            if (sim_seconds_total is not None
+                    and float(sim.get("seconds") or 0) + reserved_seconds
+                    + reserve_seconds > sim_seconds_total):
+                raise BudgetExhaustedError(
+                    f"budget_exhausted: sim_seconds_total "
+                    f"{sim_seconds_total} would be exceeded", info)
+            sim["reserved_runs"] = reserved_runs + 1
+            sim["reserved_seconds"] = reserved_seconds + reserve_seconds
+            self._save(state)
+            return {"round": round_no, "reserved_seconds": reserve_seconds}
+
+    def settle_sim(
+        self,
+        task_id: str,
+        reservation: Mapping[str, Any],
+        *,
+        duration_s: float,
+        status: str,
+        signature: str = "",
+    ) -> dict[str, Any]:
+        """Settle a reservation with the actual duration (H5/M1)."""
+        with self._locked(task_id):
+            state = self.get(task_id)
+            sim = state.setdefault("sim", {})
+            by_round = sim.setdefault("by_round", {})
+            round_no = int(reservation.get("round") or 1)
+            row = by_round.setdefault(str(round_no),
+                                      {"runs": 0, "seconds": 0.0})
+            sim["reserved_runs"] = max(
+                0, int(sim.get("reserved_runs") or 0) - 1)
+            sim["reserved_seconds"] = max(
+                0.0, float(sim.get("reserved_seconds") or 0)
+                - float(reservation.get("reserved_seconds") or 0))
+            sim["runs"] = int(sim.get("runs") or 0) + 1
+            sim["seconds"] = float(sim.get("seconds") or 0) + duration_s
+            row["runs"] = int(row.get("runs") or 0) + 1
+            row["seconds"] = float(row.get("seconds") or 0) + duration_s
+            sim["last_status"] = status
+            if signature:
+                sim["last_signature"] = signature
+            return self._save(state)
 
     def record_round(
         self,

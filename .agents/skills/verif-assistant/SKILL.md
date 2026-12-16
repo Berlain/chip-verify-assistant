@@ -6,7 +6,7 @@ description: >-
 ---
 # 调用验证助手
 
-一期只做三件事：查规格、定位相关 RTL / testbench、给出下一步验证建议。不编写完整 testbench，不跑回归，不自动修 bug，不把原始波形（FSDB/VPD/VCD/WLF）送进模型。
+一期只做三件事：查规格、定位相关 RTL / testbench、给出下一步验证建议。不编写完整 testbench，不自动修 bug，不把原始波形（FSDB/VPD/VCD/WLF）送进模型。仿真只能经 `sim_run` 跑注册表里已注册的用例（见下），不要用 bash 直接跑仿真器绕过注册表与判定契约。
 
 验证助手是本地隔离的 stdio MCP（`verif-assistant`）。它只打包带引用的上下文，不调用模型。打包后，由宿主（Claude Code 或 DeepSeek Harness）把系统提示词、题目和打包材料送给**本地 qwen4-35b-A3B**（MoE，名称所示约 3B 激活参数）。离线环境不要指向 `api.deepseek.com` 或其他云端模型。此前 qwen3.8-27b 的结果，包括已冻结的 DSH 云端替身，只作历史对照，不得结转。
 
@@ -17,6 +17,14 @@ description: >-
 - 首包不够时用分步取证（`pack_context_stepwise` 或换一个更具体的 query 再 `pack_context`）。后续包**一次一个**送给模型，绝不拼接，也不要拼成一个更大的窗口。
 - 不要把漏掉的切片硬塞进无关的包。
 - VCS/Verdi 只接文本日志交付（`memory_ingest_log`）。公司内网日志不得带出研发网。
+
+## 仿真运行器（sim_run）
+
+- 先 `sim_doctor` 看 Verilator/Icarus/cocotb 是否可用；`tool_missing` 如实告知，不要换工具凑数。
+- `sim_run` 只传 `case_id`/`test_id`（可选 `timeout_s` 只能调小、可选 `task_id`）。top、test、defines 由 `configs/regress.toml` 注册表决定，不要尝试传原始值；未注册用例被拒绝时告知用户去注册表登记，不要改走 bash。
+- 结果 `status` 为 pass/fail/compile_error/timeout/tool_missing/error/budget_exhausted。`error` 表示判定三方（退出码/scoreboard/nonce 标记）不一致或源码扫描拒绝，如实报告，不要自行判 pass/fail。`budget_exhausted` 表示单轮 sim 上限已满，停下来告知，不要重试绕过。
+- 传 `task_id` 时 sim_run 只写 sim 计数、不写轮次；每轮结果仍须用 `task_update` 回写（result 与失败签名可用结果里的 `signature`）。
+- 日志只引用结果里的相对路径与 `log_excerpt`；完整日志在 `data/simrun/` 工作目录，下一轮 debug 打包按注册的 `log_policy` 取用，不要把未净化日志原文贴进对话。
 
 ## 步骤
 

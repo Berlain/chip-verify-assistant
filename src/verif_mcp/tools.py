@@ -24,7 +24,14 @@ from ingest.tasks import TaskStore
 from ingest.store import ChunkStore
 
 from .pack_export import ASSEMBLY_ORDER, export_pack
-from .paths import index_path, memory_path, project_root, tasks_path
+from .paths import (
+    index_path,
+    memory_path,
+    project_root,
+    registry_path,
+    simrun_path,
+    tasks_path,
+)
 
 
 def _accounting_info() -> dict[str, Any]:
@@ -133,11 +140,15 @@ class VerifTools:
         index: Path | None = None,
         memory: Path | None = None,
         tasks: Path | None = None,
+        registry: Path | None = None,
+        simrun_dir: Path | None = None,
     ) -> None:
         self.root = (root or project_root()).resolve()
         self.index = (index or index_path(self.root)).resolve()
         self.memory = (memory or memory_path(self.root)).resolve()
         self.tasks = (tasks or tasks_path(self.root)).resolve()
+        self.registry = (registry or registry_path(self.root)).resolve()
+        self.simrun_dir = (simrun_dir or simrun_path(self.root)).resolve()
         self._chunks: ChunkStore | None = None
 
     def _chunk_store(self) -> ChunkStore:
@@ -663,3 +674,33 @@ class VerifTools:
             start_line=int(start_line), end_line=int(end_line),
             conclusion=conclusion or "", title=title or "",
             chunk_store=chunk_store)
+
+
+    # --- Debug loop A1: simulation runner (registered cases only) ---
+    def sim_doctor(self) -> dict[str, Any]:
+        from simrun import doctor
+
+        out = doctor()
+        out["registry"] = str(self.registry)
+        out["registry_exists"] = self.registry.is_file()
+        return out
+
+    def sim_run(self, case_id: str, test_id: str,
+                timeout_s: float | None = None,
+                task_id: str | None = None) -> dict[str, Any]:
+        """Run one registered sim case/test (H2: ids only).
+
+        top/test/defines come from configs/regress.toml; unknown ids
+        are errors. With task_id, single-round sim limits are
+        pre-charged and only sim counters are written (H5/M1) --
+        rounds stay with the harness loop.
+        """
+        from simrun import SimRequest, load_and_run
+
+        result = load_and_run(
+            SimRequest(case_id=case_id, test_id=test_id,
+                       timeout_s=timeout_s, task_id=task_id or None),
+            root=self.root, registry_path=self.registry,
+            work_root=self.simrun_dir,
+            task_store=self._task_store() if task_id else None)
+        return result.to_record()
