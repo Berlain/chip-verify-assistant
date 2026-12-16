@@ -122,12 +122,16 @@ PYTHONPATH=src python3 -m verif_mcp.smoke
 
 ## 仿真运行器（调试闭环 A1）
 
-`sim_run`（MCP）/ `--sim-run`（CLI）跑 `configs/regress.toml` 里注册的仿真用例：调用方只能选 `case_id`/`test_id`，工具（Verilator/Icarus/cocotb）、top、源码、test 入口与 defines 全部来自注册表，未注册 id 直接拒绝，原始 top/defines 不接受。每次运行把源码复制进隔离工作目录 `data/simrun/`（不进版本管理），原树只读；超时杀进程组，日志有大小上限，工具缺失明确报 `tool_missing` 不降级。判定防伪造：pass/fail 标记由 harness 注入的 wrapper 在 final 阶段带 per-run nonce 产生，源码预扫描拒绝标记串与白名单外 system task；退出码、scoreboard 文件、nonce 标记三方一致才判 pass，不一致标 `error`。testbench 契约：top 模块暴露 `integer simrun_checks` / `integer simrun_errors` 并在结束时 `$finish`（样例 `examples/simrun/counter/`，三工具冒烟用例已注册）。传 `task_id` 时单轮 sim 上限（注册表 `[limits]` 的 `sim_runs_per_round` / `sim_seconds_total`）运行前预扣、超限返回 `budget_exhausted`，且只写 sim 计数不写轮次（轮次归 harness 循环）。设计依据见 [docs/debug-loop-design.md](docs/debug-loop-design.md) 第 3 节；题集（A3）、限停判定全套（A5）、回归门禁（A6）尚未实现。
+`sim_run`（MCP）/ `--sim-run`（CLI）跑 `configs/regress.toml` 里注册的仿真用例：调用方只能选 `case_id`/`test_id`，工具（Verilator/Icarus/cocotb）、top、源码、test 入口与 defines 全部来自注册表，未注册 id 直接拒绝，原始 top/defines 不接受。每次运行把源码复制进隔离工作目录 `data/simrun/`（不进版本管理），原树只读；超时杀进程组，日志有大小上限，工具缺失明确报 `tool_missing` 不降级。判定防伪造：pass/fail 标记由 harness 注入的 wrapper 在 final 阶段带 per-run nonce 产生，源码预扫描拒绝标记串与白名单外 system task；退出码、scoreboard 文件、nonce 标记三方一致才判 pass，不一致标 `error`。testbench 契约：top 模块暴露 `integer simrun_checks` / `integer simrun_errors` 并在结束时 `$finish`（样例 `examples/simrun/counter/`，三工具冒烟用例已注册）。传 `task_id` 时单轮 sim 上限（注册表 `[limits]` 的 `sim_runs_per_round` / `sim_seconds_total`）运行前预扣、超限返回 `budget_exhausted`，且只写 sim 计数不写轮次（轮次归 harness 循环）。设计依据见 [docs/debug-loop-design.md](docs/debug-loop-design.md) 第 3 节；限停判定全套（A5）、回归门禁（A6）尚未实现。
 
 ```bash
 PYTHONPATH=src python3 -m ingest.cli --sim-doctor
 PYTHONPATH=src python3 -m ingest.cli --sim-run --case counter --test icarus_smoke
 ```
+
+## 注入 bug 题集（调试闭环 A2）
+
+`questions/` 是自写小模块题集：`prog_counter` / `sync_fifo` / `uart` 三模块 × 6 题 = 18 题（L1/L2/L3 各 6），每题对金 RTL 做单点变异，变异后 RTL 只在评测工作副本生成。模型可见材料只有规格短文、（变异后）RTL 工作副本、testbench 与按 `log_policy` 处理的日志（L2/L3 强制 sanitized）；`questions/manifest.toml` 与 `questions/mutations.toml` 是评测侧文件，绝不打包/索引/展示给被评测模型。有效性门槛：金版必 pass、变异版必 fail 且两次失败签名一致，一键校验 `PYTHONPATH=src python3 -m simrun.questions --validate`。金版 smoke 已注册进 `configs/regress.toml`。加题方法见 [questions/README.md](questions/README.md)；闭环评测协议（A4）尚未实现，本题集不产出基线结论。
 
 ## 离线部署与验收
 

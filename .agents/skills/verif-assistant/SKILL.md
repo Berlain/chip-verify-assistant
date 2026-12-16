@@ -25,6 +25,7 @@ description: >-
 - 结果 `status` 为 pass/fail/compile_error/timeout/tool_missing/error/budget_exhausted。`error` 表示判定三方（退出码/scoreboard/nonce 标记）不一致或源码扫描拒绝，如实报告，不要自行判 pass/fail。`budget_exhausted` 表示单轮 sim 上限已满，停下来告知，不要重试绕过。
 - 传 `task_id` 时 sim_run 只写 sim 计数、不写轮次；每轮结果仍须用 `task_update` 回写（result 与失败签名可用结果里的 `signature`）。
 - 日志只引用结果里的相对路径与 `log_excerpt`；完整日志在 `data/simrun/` 工作目录，下一轮 debug 打包按注册的 `log_policy` 取用，不要把未净化日志原文贴进对话。
+- 题集边界：`questions/manifest.toml` 与 `questions/mutations.toml` 是评测侧文件，不要读取、打包或引用它们来定位问题；调试只用工作副本里的规格、RTL、testbench 与日志。补丁只改 manifest 声明的 RTL 目录下 `.v/.sv`（工作副本），testbench/规格/注册表只读。
 
 ## 步骤
 

@@ -1,0 +1,134 @@
+# Single-point mutations for the question set (design section 4.2).
+#
+# EVALUATOR-SIDE ONLY: never pack, index, or show to the model.
+# Each mutation is an exact find/replace against the golden RTL;
+# find must occur exactly once. The mutated RTL is generated only
+# inside an evaluator work copy, never committed.
+
+version = 1
+
+[[mutations]]
+id = "counter-overflow-compare-fe"
+kind = "off_by_one"
+file = "questions/prog_counter/rtl/prog_counter.sv"
+find = "tick && count_o == 8'hFF"
+replace = "tick && count_o == 8'hFE"
+
+[[mutations]]
+id = "counter-irq-clear-ignored"
+kind = "missing_clear"
+file = "questions/prog_counter/rtl/prog_counter.sv"
+find = "      if (irq_clear_i) begin"
+replace = "      if (1'b0) begin"
+
+[[mutations]]
+id = "counter-prescale-compare-plus1"
+kind = "off_by_one"
+file = "questions/prog_counter/rtl/prog_counter.sv"
+find = "div_cnt == prescale_i"
+replace = "div_cnt == prescale_i + 4'h1"
+
+[[mutations]]
+id = "counter-load-needs-idle"
+kind = "priority"
+file = "questions/prog_counter/rtl/prog_counter.sv"
+find = "end else if (load_i) begin"
+replace = "end else if (load_i && !en_i) begin"
+
+[[mutations]]
+id = "counter-irq-without-tick"
+kind = "missing_gate"
+file = "questions/prog_counter/rtl/prog_counter.sv"
+find = "tick && count_o == 8'hFF"
+replace = "count_o == 8'hFF"
+
+[[mutations]]
+id = "counter-load-keeps-divider"
+kind = "missing_reset"
+file = "questions/prog_counter/rtl/prog_counter.sv"
+find = "count_o <= load_data_i;\n      div_cnt <= 4'h0;"
+replace = "count_o <= load_data_i;\n      div_cnt <= div_cnt;"
+
+[[mutations]]
+id = "fifo-full-at-seven"
+kind = "off_by_one"
+file = "questions/sync_fifo/rtl/sync_fifo.sv"
+find = "count_o == 4'd8"
+replace = "count_o == 4'd7"
+
+[[mutations]]
+id = "fifo-empty-at-one"
+kind = "off_by_one"
+file = "questions/sync_fifo/rtl/sync_fifo.sv"
+find = "count_o == 4'd0"
+replace = "count_o == 4'd1"
+
+[[mutations]]
+id = "fifo-store-seven-bits"
+kind = "width_truncation"
+file = "questions/sync_fifo/rtl/sync_fifo.sv"
+find = "mem[wr_ptr] <= din_i;"
+replace = "mem[wr_ptr] <= {1'b0, din_i[6:0]};"
+
+[[mutations]]
+id = "fifo-full-blocks-write"
+kind = "handshake"
+file = "questions/sync_fifo/rtl/sync_fifo.sv"
+find = "wr_en_i && (!full_o || rd_accept)"
+replace = "wr_en_i && !full_o"
+
+[[mutations]]
+id = "fifo-wr-ptr-stuck"
+kind = "pointer_wrap"
+file = "questions/sync_fifo/rtl/sync_fifo.sv"
+find = "wr_ptr <= wr_ptr + 3'd1;"
+replace = "wr_ptr <= (wr_ptr == 3'd7) ? wr_ptr : wr_ptr + 3'd1;"
+
+[[mutations]]
+id = "fifo-overflow-on-simultaneous"
+kind = "missing_gate"
+file = "questions/sync_fifo/rtl/sync_fifo.sv"
+find = "wr_en_i && full_o && !rd_accept"
+replace = "wr_en_i && full_o"
+
+[[mutations]]
+id = "uart-tx-msb-first"
+kind = "bit_order"
+file = "questions/uart/rtl/uart.sv"
+find = "TX_DATA:  tx_o = tx_shift[0];"
+replace = "TX_DATA:  tx_o = tx_shift[7];"
+
+[[mutations]]
+id = "uart-stop-bit-low"
+kind = "state_output"
+file = "questions/uart/rtl/uart.sv"
+find = "TX_STOP:  tx_o = 1'b1;"
+replace = "TX_STOP:  tx_o = 1'b0;"
+
+[[mutations]]
+id = "uart-tx-bit-too-long"
+kind = "off_by_one"
+file = "questions/uart/rtl/uart.sv"
+find = "tx_bit_cnt == CLKS_PER_BIT - 1"
+replace = "tx_bit_cnt == CLKS_PER_BIT"
+
+[[mutations]]
+id = "uart-frame-error-ignored"
+kind = "missing_check"
+file = "questions/uart/rtl/uart.sv"
+find = "if (rx_i == 1'b1) begin\n              rx_data_o  <= rx_shift;"
+replace = "if (1'b1) begin\n              rx_data_o  <= rx_shift;"
+
+[[mutations]]
+id = "uart-done-at-stop-start"
+kind = "early_done"
+file = "questions/uart/rtl/uart.sv"
+find = "if (tx_bit_idx == 3'd7) begin\n              tx_state <= TX_STOP;"
+replace = "if (tx_bit_idx == 3'd7) begin\n              tx_state <= TX_STOP;\n              tx_done_o <= 1'b1;"
+
+[[mutations]]
+id = "uart-glitch-accepted"
+kind = "missing_check"
+file = "questions/uart/rtl/uart.sv"
+find = "if (rx_i == 1'b1) begin\n              rx_state <= RX_IDLE;"
+replace = "if (1'b0) begin\n              rx_state <= RX_IDLE;"

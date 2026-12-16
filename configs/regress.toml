@@ -50,3 +50,69 @@ timeout_cap_s = 120
 log_policy = "raw"
 sources = ["examples/simrun/counter/tb/test_counter.py"]
 defines = { COUNTER_WIDTH = "8" }
+
+# Question-set golden smoke cases (debug-loop A2, questions/README.md).
+# These run the unmutated RTL; mutated variants are generated only in
+# evaluator work copies by simrun.questions and are never registered.
+[cases.prog_counter]
+description = "Question-set prog_counter golden smoke"
+sources = [
+  "questions/prog_counter/rtl/prog_counter.sv",
+  "questions/prog_counter/tb/tb_prog_counter.sv",
+]
+
+[cases.prog_counter.tests.icarus_smoke]
+tool = "icarus"
+top = "tb_prog_counter"
+test = "prog_counter_smoke"
+timeout_cap_s = 60
+log_policy = "raw"
+
+[cases.prog_counter.tests.verilator_smoke]
+tool = "verilator"
+top = "tb_prog_counter"
+test = "prog_counter_smoke"
+timeout_cap_s = 120
+log_policy = "raw"
+
+[cases.sync_fifo]
+description = "Question-set sync_fifo golden smoke"
+sources = [
+  "questions/sync_fifo/rtl/sync_fifo.sv",
+  "questions/sync_fifo/tb/tb_sync_fifo.sv",
+]
+
+[cases.sync_fifo.tests.icarus_smoke]
+tool = "icarus"
+top = "tb_sync_fifo"
+test = "sync_fifo_smoke"
+timeout_cap_s = 60
+log_policy = "raw"
+
+[cases.sync_fifo.tests.verilator_smoke]
+tool = "verilator"
+top = "tb_sync_fifo"
+test = "sync_fifo_smoke"
+timeout_cap_s = 120
+log_policy = "raw"
+
+[cases.uart]
+description = "Question-set uart golden smoke"
+sources = [
+  "questions/uart/rtl/uart.sv",
+  "questions/uart/tb/tb_uart.sv",
+]
+
+[cases.uart.tests.icarus_smoke]
+tool = "icarus"
+top = "tb_uart"
+test = "uart_smoke"
+timeout_cap_s = 60
+log_policy = "raw"
+
+[cases.uart.tests.verilator_smoke]
+tool = "verilator"
+top = "tb_uart"
+test = "uart_smoke"
+timeout_cap_s = 120
+log_policy = "raw"
