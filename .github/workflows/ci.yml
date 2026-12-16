@@ -24,14 +24,20 @@ jobs:
         run: >
           python -m unittest
           tests.test_acceptance_pack_dir
+          tests.test_accounting
+          tests.test_budget_config
+          tests.test_budget_tiers
           tests.test_dsh_ndjson_bridge
           tests.test_failure_class
           tests.test_html_ingest
+          tests.test_log_bucket
           tests.test_log_ingest
+          tests.test_mcp_budget_tiers
           tests.test_pack_export
           tests.test_pack_gaps
           tests.test_stem_and_nack
           tests.test_stepwise_pack
+          tests.test_task_state
           -v
       - name: MCP smoke test (documented in README)
         env:
