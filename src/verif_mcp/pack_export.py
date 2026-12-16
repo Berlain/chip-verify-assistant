@@ -34,6 +34,7 @@ ASSEMBLY_ORDER = (
     "system_prompt",
     "verification_memory",
     "retrieved_context",
+    "failure_log",
     "user_question",
 )
 
@@ -46,7 +47,8 @@ READ_INSTRUCTIONS = (
     "again. Do not concatenate stepwise follow-up packs into this window. "
     "Cite only path:start-end values from this pack. Assemble the model "
     "message stable-prefix first: system prompt, then memory_text, then "
-    "retrieved_text, with the user question last (vLLM prefix caching)."
+    "retrieved_text, then log_text (debug failure-log bucket, when present), "
+    "with the user question last (vLLM prefix caching)."
 )
 
 
@@ -129,6 +131,8 @@ def export_pack(
     memory_text: str,
     retrieved_citations: list[dict[str, Any]],
     memory_citations: list[dict[str, Any]],
+    log_text: str = "",
+    log_citations: list[dict[str, Any]] | None = None,
     dest_root: Path | None = None,
 ) -> dict[str, Any] | None:
     """Write pack files and return the short fields to merge into the tool result.
@@ -174,11 +178,32 @@ def export_pack(
             }
         )
 
+    # Failure log is the most volatile content: after retrieved, before
+    # the user question (stable-prefix assembly order).
+    if log_text:
+        log_parts = split_parts(log_text)
+        for i, part in enumerate(log_parts, start=1):
+            name = f"log-part-{i:02d}.txt"
+            path = dest / name
+            path.write_text(part, encoding="utf-8")
+            pack_files.append(
+                {
+                    "role": "log_text",
+                    "part": i,
+                    "of": len(log_parts),
+                    "path": str(path.resolve()),
+                    "bytes": path.stat().st_size,
+                    "lines": part.count("\n") + (0 if part.endswith("\n") or not part else 1),
+                }
+            )
+
     cites = {
         "retrieved_citations": retrieved_citations,
         "memory_citations": memory_citations,
+        "log_citations": log_citations or [],
         "retrieved_citation_refs": _refs(retrieved_citations),
         "memory_citation_refs": _refs(memory_citations),
+        "log_citation_refs": _refs(log_citations),
     }
     cites_path = dest / "citations.json"
     cites_path.write_text(json.dumps(cites, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
@@ -196,6 +221,7 @@ def export_pack(
         "pack_files": pack_files,
         "retrieved_citation_refs": cites["retrieved_citation_refs"],
         "memory_citation_refs": cites["memory_citation_refs"],
+        "log_citation_refs": cites["log_citation_refs"],
         "note": "Same first pack as this pack_context call; budgets were not raised.",
         "assembly_order": list(ASSEMBLY_ORDER),
     }
@@ -209,7 +235,9 @@ def export_pack(
         "pack_read_instructions": READ_INSTRUCTIONS,
         "retrieved_citation_refs": cites["retrieved_citation_refs"],
         "memory_citation_refs": cites["memory_citation_refs"],
+        "log_citation_refs": cites["log_citation_refs"],
         "assembly_order": list(ASSEMBLY_ORDER),
         "retrieved_text_inline": False,
         "memory_text_inline": False,
+        "log_text_inline": False,
     }

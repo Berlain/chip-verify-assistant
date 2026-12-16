@@ -100,7 +100,7 @@ class AssemblyOrderTests(unittest.TestCase):
         self.assertEqual(
             list(ASSEMBLY_ORDER),
             ["system_prompt", "verification_memory",
-             "retrieved_context", "user_question"])
+             "retrieved_context", "failure_log", "user_question"])
 
     def test_pack_files_listed_memory_first(self):
         with tempfile.TemporaryDirectory() as tmp:

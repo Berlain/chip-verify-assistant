@@ -578,6 +578,37 @@ def parse_log(path: Path | str, kind: str = "auto") -> ParsedLog:
     return parsed
 
 
+def parse_log_text(text: str, *, path: Path | str = "log-text", kind: str = "auto") -> ParsedLog:
+    """Parse log text already in memory (debug log bucket input).
+
+    Same formats and classification as parse_log; `path` is only the
+    citation label. Waveform labels and binary content are rejected.
+    """
+    source = Path(path)
+    reject_waveform(source)
+    if "\x00" in text[:8192]:
+        raise ValueError("Refusing binary log text (waveforms must not enter the model)")
+    lines = text.splitlines()
+    if not lines:
+        raise ValueError("log text is empty")
+    kind = (kind or "auto").strip().lower()
+    if kind not in LOG_KINDS:
+        raise ValueError(f"unknown log kind {kind!r}; expected one of {LOG_KINDS}")
+    if kind == "auto":
+        detected = detect_kind(text, source, lines)
+        if not detected:
+            raise ValueError(
+                "unrecognized log format in log text. "
+                "Pass kind vcs_compile|vcs_sim|verdi_text, or extend the parser in C2."
+            )
+        kind = detected
+    parsed = _FORMAT_BY_KIND[kind].parse(text, source, lines)
+    parsed.sample_fixture = parsed.sample_fixture or is_sample_fixture_text(text)
+    if parsed.sample_fixture:
+        parsed.tags = _base_tags(*parsed.tags, sample=True)
+    return parsed
+
+
 
 # --- Failure classification (C2 preparation on sample / public-format logs) ---
 #
