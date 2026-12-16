@@ -78,10 +78,12 @@ def build_record(summary: Mapping[str, Any], entrypoint: str) -> dict[str, Any]:
     memory_used = int(summary.get("packed_memory_tokens", 0))
     log_used = int(summary.get("packed_log_tokens", 0))
     input_budget = int(summary.get("input_budget", 0))
-    packed_total = retrieved_used + memory_used + log_used
+    packed_total = (retrieved_used + memory_used + log_used
+                    + int(summary.get("packed_instruction_tokens", 0)))
     return {
         "ts": datetime.now(timezone.utc).isoformat(timespec="seconds"),
         "entrypoint": entrypoint,
+        "task_id": summary.get("task_id"),
         "tier": summary.get("tier"),
         "requested_tier": summary.get("requested_tier"),
         "tier_capped": bool(summary.get("tier_capped", False)),
@@ -106,7 +108,9 @@ def build_record(summary: Mapping[str, Any], entrypoint: str) -> dict[str, Any]:
             },
             "instruction": {
                 "budget": summary.get("reserved_instruction_tokens"),
-                "used": 0,  # reserved for the harness; packing never fills it
+                # Stage 6 task summary is the only packing-filled part;
+                # the rest stays reserved for the harness.
+                "used": int(summary.get("packed_instruction_tokens", 0)),
             },
             "log": {
                 "budget": summary.get("reserved_log_tokens", 0),

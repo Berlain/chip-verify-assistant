@@ -120,6 +120,7 @@ def _tool_schemas() -> list[dict[str, Any]]:
                         "enum": ["auto", "vcs_compile", "vcs_sim", "verdi_text"],
                         "default": "auto",
                     },
+                    "task_id": {"type": "string", "description": "Optional stage 6 task id: records this pack as one task round (observe-only, never stops) and returns task_summary_text for the instruction bucket."},
                 },
                 "required": ["query"],
             },
@@ -173,6 +174,7 @@ def _tool_schemas() -> list[dict[str, Any]]:
                         "default": "auto",
                     },
                     "max_followups": {"type": "integer", "default": 8, "minimum": 0},
+                    "task_id": {"type": "string", "description": "Optional stage 6 task id: first pack counts as one task round (observe-only)."},
                 },
                 "required": ["query"],
             },
@@ -287,6 +289,97 @@ def _tool_schemas() -> list[dict[str, Any]]:
                 },
             },
         },
+        {
+            "name": "task_create",
+            "description": (
+                "Create a long-running task state file (data/tasks/<task_id>.json, "
+                "not version-controlled): goal, tier, tried/rejected, current "
+                "failure, next step, round/token accounting. Observe-only: "
+                "thresholds (debug 20 / locate 10 rounds, same failure signature "
+                "3 rounds, 2M tokens) only set markers, never stop the task."
+            ),
+            "inputSchema": {
+                "type": "object",
+                "properties": {
+                    "goal": {"type": "string"},
+                    "tier": {"type": "string", "enum": ["lookup", "locate", "debug"], "default": "lookup"},
+                    "task_id": {"type": "string"},
+                    "next_step": {"type": "string"},
+                },
+                "required": ["goal"],
+            },
+        },
+        {
+            "name": "task_get",
+            "description": "Read one task state with usage summary and observe-only markers.",
+            "inputSchema": {
+                "type": "object",
+                "properties": {"task_id": {"type": "string"}},
+                "required": ["task_id"],
+            },
+        },
+        {
+            "name": "task_list",
+            "description": "List task states, optionally filtered by status.",
+            "inputSchema": {
+                "type": "object",
+                "properties": {
+                    "status": {"type": "string", "enum": ["active", "done", "abandoned"]}
+                },
+            },
+        },
+        {
+            "name": "task_update",
+            "description": (
+                "Apply a structured delta to a task (the model never edits the "
+                "state file directly): status, next_step, tried, rejected "
+                "{approach, reason}, memory_refs, and/or a round outcome "
+                "(result pass/fail plus tool/failure_class/key_error/path for "
+                "the failure signature). Markers only; nothing is stopped."
+            ),
+            "inputSchema": {
+                "type": "object",
+                "properties": {
+                    "task_id": {"type": "string"},
+                    "status": {"type": "string", "enum": ["active", "done", "abandoned"]},
+                    "tier": {"type": "string", "enum": ["lookup", "locate", "debug"]},
+                    "next_step": {"type": "string"},
+                    "stop_reason": {"type": "string"},
+                    "tried": {"oneOf": [{"type": "string"}, {"type": "object"}]},
+                    "rejected": {"oneOf": [{"type": "string"}, {"type": "object"}]},
+                    "memory_refs": {"oneOf": [{"type": "string"}, {"type": "array", "items": {"type": "string"}}]},
+                    "result": {"type": "string", "enum": ["packed", "pass", "fail", "unknown"]},
+                    "signature": {"type": "string"},
+                    "tool": {"type": "string"},
+                    "failure_class": {"oneOf": [{"type": "string"}, {"type": "object"}, {"type": "array", "items": {"type": "string"}}]},
+                    "key_error": {"type": "string"},
+                    "path": {"type": "string"},
+                    "citation": {"type": "string"},
+                    "output_tokens": {"type": "integer"},
+                },
+                "required": ["task_id"],
+            },
+        },
+        {
+            "name": "task_archive",
+            "description": (
+                "Archive a done task's summary into verification memory as a "
+                "cited conclusion (path + line range required). The state file "
+                "is kept and can be cleaned up."
+            ),
+            "inputSchema": {
+                "type": "object",
+                "properties": {
+                    "task_id": {"type": "string"},
+                    "path": {"type": "string"},
+                    "start_line": {"type": "integer"},
+                    "end_line": {"type": "integer"},
+                    "conclusion": {"type": "string"},
+                    "title": {"type": "string"},
+                },
+                "required": ["task_id", "path", "start_line", "end_line"],
+            },
+        },
     ]
 
 
@@ -365,6 +458,7 @@ def bind_tools(svc: VerifTools) -> dict[str, ToolHandler]:
             log_text=args.get("log_text"),
             log_item_ids=args.get("log_item_ids"),
             log_kind=args.get("log_kind", "auto") or "auto",
+            task_id=args.get("task_id"),
         ),
         "pack_context_stepwise": lambda args: svc.pack_context_stepwise(
             query=args.get("query", ""),
@@ -382,6 +476,7 @@ def bind_tools(svc: VerifTools) -> dict[str, ToolHandler]:
             log_text=args.get("log_text"),
             log_item_ids=args.get("log_item_ids"),
             log_kind=args.get("log_kind", "auto") or "auto",
+            task_id=args.get("task_id"),
         ),
         "memory_search": lambda args: svc.memory_search(
             query=args.get("query", ""),
@@ -411,6 +506,26 @@ def bind_tools(svc: VerifTools) -> dict[str, ToolHandler]:
             from_file=args.get("from_file", "") or "",
             log_kind=args.get("log_kind", "auto") or "auto",
             k=int(args["k"]) if "k" in args else 8,
+        ),
+        "task_create": lambda args: svc.task_create(
+            goal=args.get("goal", "") or "",
+            tier=args.get("tier", "lookup") or "lookup",
+            task_id=args.get("task_id"),
+            next_step=args.get("next_step", "") or "",
+        ),
+        "task_get": lambda args: svc.task_get(task_id=args.get("task_id", "") or ""),
+        "task_list": lambda args: svc.task_list(status=args.get("status")),
+        "task_update": lambda args: svc.task_update(
+            task_id=args.get("task_id", "") or "",
+            **{k: v for k, v in args.items() if k != "task_id"},
+        ),
+        "task_archive": lambda args: svc.task_archive(
+            task_id=args.get("task_id", "") or "",
+            path=args.get("path", "") or "",
+            start_line=args.get("start_line"),
+            end_line=args.get("end_line"),
+            conclusion=args.get("conclusion", "") or "",
+            title=args.get("title", "") or "",
         ),
     }
 

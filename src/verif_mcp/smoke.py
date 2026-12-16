@@ -103,6 +103,8 @@ def run() -> int:
         # Stage 5 accounting goes to the smoke temp dir, never the repo data/.
         smoke_accounting = tmp / "pack_usage.jsonl"
         env["VERIF_ACCOUNTING_PATH"] = str(smoke_accounting)
+        # Stage 6 task state goes to the smoke temp dir too.
+        env["VERIF_TASKS_DIR"] = str(tmp / "tasks")
 
         proc = subprocess.Popen(
             [sys.executable, "-m", "verif_mcp"],
@@ -129,7 +131,7 @@ def run() -> int:
 
             listed = _rpc(proc, "tools/list", {}, req_id=2)
             names = [t["name"] for t in (listed.get("result") or {}).get("tools") or []]
-            expected = {"search_chunks", "pack_context", "pack_context_stepwise", "memory_search", "memory_write", "memory_list", "memory_ingest_log", "get_budget"}
+            expected = {"search_chunks", "pack_context", "pack_context_stepwise", "memory_search", "memory_write", "memory_list", "memory_ingest_log", "get_budget", "task_create", "task_get", "task_list", "task_update", "task_archive"}
             missing = expected - set(names)
             if missing:
                 raise SmokeError(f"tools/list missing {missing}; got {names}")
@@ -340,6 +342,54 @@ def run() -> int:
             if not err or "tier" not in raw:
                 raise SmokeError(f"invalid tier should be rejected clearly: {raw}")
             print(f"invalid tier rejected: {raw}")
+
+            # Stage 6 task tools: create -> pack counts a round -> update
+            # outcome -> archive into (temp) verification memory.
+            created, err, raw = _call_tool(
+                proc, "task_create",
+                {"goal": "smoke: fix stretch timeout", "tier": "debug",
+                 "task_id": "smoke-task", "next_step": "pack evidence"}, 14)
+            if err or created.get("status") != "active":
+                raise SmokeError(f"task_create failed: {raw}")
+            task_pack, err, raw = _call_tool(
+                proc, "pack_context",
+                {"query": "target clock stretching", "tier": "debug",
+                 "task_id": "smoke-task", "include_text": False}, 15)
+            if err or task_pack.get("task_round") != 1:
+                raise SmokeError(f"pack with task_id failed: {raw}")
+            if "smoke: fix stretch" not in (task_pack.get("task_summary_text") or ""):
+                raise SmokeError(f"task summary missing from pack: {task_pack}")
+            updated, err, raw = _call_tool(
+                proc, "task_update",
+                {"task_id": "smoke-task", "result": "fail", "tool": "vcs",
+                 "failure_class": "stretch-timeout",
+                 "key_error": "STRETCH_TIMEOUT", "path": "dv/tb.sv",
+                 "tried": {"approach": "raise timeout", "result": "fail"},
+                 "rejected": {"approach": "disable stretch",
+                              "reason": "spec forbids"}}, 16)
+            if err or not (updated.get("current_failure") or {}).get("signature"):
+                raise SmokeError(f"task_update failed: {raw}")
+            listed_tasks, err, raw = _call_tool(proc, "task_list", {}, 17)
+            if err or not any(r["task_id"] == "smoke-task"
+                              for r in listed_tasks.get("tasks") or []):
+                raise SmokeError(f"task_list failed: {raw}")
+            _, err, raw = _call_tool(
+                proc, "pack_context",
+                {"query": "target clock stretching", "task_id": "no-such-task"}, 18)
+            if not err or "task" not in raw.lower():
+                raise SmokeError(f"unknown task_id should error clearly: {raw}")
+            done, err, raw = _call_tool(
+                proc, "task_update",
+                {"task_id": "smoke-task", "status": "done", "result": "pass"}, 19)
+            if err or done.get("status") != "done":
+                raise SmokeError(f"task done update failed: {raw}")
+            archived, err, raw = _call_tool(
+                proc, "task_archive",
+                {"task_id": "smoke-task", "path": "doc/theory_of_operation.md",
+                 "start_line": 185, "end_line": 191}, 20)
+            if err or (archived.get("memory_item") or {}).get("memory_type") != "conclusion":
+                raise SmokeError(f"task_archive failed: {raw}")
+            print("task tools ok: create/pack-round/update/list/archive, observe-only")
 
             print("\nSMOKE TEST PASSED")
             return 0

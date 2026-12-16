@@ -341,6 +341,12 @@ class PackedContext:
     # Stage 5 observe-only accounting outcome; never affects the pack.
     accounting_recorded: bool = False
     accounting_warning: str | None = None
+    # Stage 6 task-level accounting (observe-only, never stops a task).
+    task_id: str | None = None
+    task_round: int | None = None
+    task_summary_text: str = ""
+    task_summary_tokens: int = 0
+    task_usage: dict[str, Any] | None = None
 
     def summary(self) -> dict[str, Any]:
         return {
@@ -376,6 +382,11 @@ class PackedContext:
             "dropped_log_items": [asdict(d) for d in self.dropped_log],
             "accounting_recorded": self.accounting_recorded,
             "accounting_warning": self.accounting_warning,
+            "packed_instruction_tokens": self.task_summary_tokens,
+            "task_id": self.task_id,
+            "task_round": self.task_round,
+            "task_summary_tokens": self.task_summary_tokens,
+            "task_usage": self.task_usage,
         }
 
     def to_record(self) -> dict[str, Any]:
@@ -386,6 +397,7 @@ class PackedContext:
         rec["memory_text"] = self.memory_text
         rec["log_items"] = [asdict(item) for item in self.log_items]
         rec["log_text"] = self.log_text
+        rec["task_summary_text"] = self.task_summary_text
         return rec
 
 
@@ -408,6 +420,8 @@ def pack_context(
     entrypoint: str = "library",
     accounting: bool | None = None,
     accounting_path: Any = None,
+    task_id: str | None = None,
+    task_store: Any = None,
 ) -> PackedContext:
     """Retrieve (unless an explicit chunk list is the only input) and pack to budget.
 
@@ -425,9 +439,26 @@ def pack_context(
     ingest.accounting; VERIF_ACCOUNTING=off disables). Accounting never
     changes the pack result; a write failure surfaces as
     summary()["accounting_warning"] instead of failing the pack.
+
+    Stage 6: with `task_id`, the bounded task-state summary (at most
+    1/3 of the instruction bucket, design 10.3) is returned as
+    task_summary_text for the harness instruction bucket, and this
+    pack is recorded as one task round with observe-only threshold
+    markers (over_round_budget / over_token_budget / no_progress).
+    Nothing stops or blocks the task. An unknown/invalid task_id is
+    an explicit error before packing. `task_store` is a TaskStore or
+    a tasks directory; default data/tasks/.
     """
     if not query and chunks is None:
         raise ValueError("pack_context requires a query or an explicit chunk list")
+
+    task_state = None
+    store_obj = None
+    if task_id is not None:
+        from .tasks import TaskStore
+
+        store_obj = task_store if hasattr(task_store, "get") else TaskStore(task_store)
+        task_state = store_obj.get(task_id)  # invalid/unknown id: explicit error
 
     if tier is not None or max_tier is not None:
         resolution = resolve_tier(
@@ -568,6 +599,20 @@ def pack_context(
         dropped_log=dropped_log,
         log_text=log_text,
     )
+    if task_state is not None:
+        from .tasks import task_summary_text
+
+        summary_cap = max(instruction_cap // 3, 1)
+        result.task_id = task_state["task_id"]
+        result.task_summary_text = task_summary_text(task_state, summary_cap)
+        result.task_summary_tokens = estimate_tokens(result.task_summary_text)
+        packed_total = (result.packed_tokens + result.packed_memory_tokens
+                        + result.packed_log_tokens + result.task_summary_tokens)
+        updated = store_obj.record_round(
+            task_state["task_id"], tier=result.tier,
+            packed_tokens=packed_total, entrypoint=entrypoint)
+        result.task_round = updated["usage"]["rounds"]
+        result.task_usage = updated["usage"]
     from .accounting import record_pack
 
     recorded, warning = record_pack(

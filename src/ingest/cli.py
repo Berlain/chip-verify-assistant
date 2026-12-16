@@ -20,6 +20,7 @@ from .accounting import AccountingConfigError, accounting_path, format_report
 from .budget_config import BudgetConfigError, resolve_budget_config
 from .pack import DEFAULT_CANDIDATE_K, DEFAULT_INPUT_BUDGET, MAX_INPUT_BUDGET, TIERS, pack_context
 from .stepwise import DEFAULT_MAX_FOLLOWUPS, pack_context_stepwise
+from .tasks import TASK_STATUSES, TaskError, TaskStore
 from .store import ChunkStore
 from .systemverilog import chunk_systemverilog
 
@@ -121,6 +122,9 @@ def _print_pack(result, pack_out: Path | None) -> None:
                   f"(see summary dropped_log_items)")
         for d in result.dropped_log:
             print(f"  dropped log ({d.reason}): tokens={d.tokens}  {d.citation}")
+    if result.task_summary_text:
+        print("\ntask summary (instruction bucket):")
+        print(result.task_summary_text)
     if pack_out is not None:
         pack_out.parent.mkdir(parents=True, exist_ok=True)
         pack_out.write_text(json.dumps(result.to_record(), ensure_ascii=False, indent=2), encoding="utf-8")
@@ -350,6 +354,77 @@ def _resolve_pack_memory(args) -> MemoryStore | None:
     return MemoryStore.load(path)
 
 
+def _task_store(args) -> TaskStore:
+    if getattr(args, "task_state", None):
+        return TaskStore(Path(args.task_state).parent)
+    return TaskStore(args.tasks_dir)
+
+
+def _task_id(args) -> str | None:
+    if getattr(args, "task_state", None):
+        return Path(args.task_state).stem
+    return args.task_id or None
+
+
+def _cmd_task(args) -> None:
+    store = _task_store(args)
+    try:
+        if args.task_create:
+            if not args.task_goal:
+                raise SystemExit("--task-create requires --task-goal")
+            state = store.create(args.task_goal, tier=args.tier or "lookup",
+                                 task_id=_task_id(args), next_step=args.next_step)
+            print(json.dumps(state, ensure_ascii=False, indent=2))
+        elif args.task_list:
+            print(json.dumps({"tasks_dir": str(store.dir),
+                              "tasks": store.list(args.task_status)},
+                             ensure_ascii=False, indent=2))
+        elif args.task_archive:
+            tid = _task_id(args)
+            if not tid or not args.path or args.start_line is None or args.end_line is None:
+                raise SystemExit("--task-archive requires --task-id, --path, --start-line, --end-line")
+            out = store.archive(tid, MemoryStore.load(_memory_path(args)),
+                                path=str(args.path), start_line=args.start_line,
+                                end_line=args.end_line, conclusion=args.text,
+                                title=args.title)
+            print(json.dumps(out, ensure_ascii=False, indent=2))
+        elif args.task_update:
+            tid = _task_id(args)
+            if not tid:
+                raise SystemExit("--task-update requires --task-id or --task-state")
+            delta: dict = {}
+            if args.task_status:
+                delta["status"] = args.task_status
+            if args.tier:
+                delta["tier"] = args.tier
+            if args.next_step:
+                delta["next_step"] = args.next_step
+            if args.tried:
+                delta["tried"] = {"approach": args.tried, "result": args.result or "unknown"}
+            if args.rejected:
+                delta["rejected"] = {"approach": args.rejected,
+                                     "reason": args.rejected_reason}
+            if args.result:
+                delta["result"] = args.result
+            for key, val in (("tool", args.failure_tool),
+                             ("failure_class", args.failure_class),
+                             ("key_error", args.key_error),
+                             ("path", str(args.path) if args.path else "")):
+                if val:
+                    delta[key] = val
+            if args.output_tokens is not None:
+                delta["output_tokens"] = args.output_tokens
+            print(json.dumps(store.update(tid, **delta),
+                             ensure_ascii=False, indent=2))
+        elif args.task_get:
+            tid = _task_id(args)
+            if not tid:
+                raise SystemExit("--task-get requires --task-id or --task-state")
+            print(json.dumps(store.get(tid), ensure_ascii=False, indent=2))
+    except TaskError as exc:
+        raise SystemExit(str(exc)) from exc
+
+
 def main() -> None:
     parser = argparse.ArgumentParser(
         description="Import specs and SystemVerilog into a cited chunk index, and manage verification memory."
@@ -482,6 +557,25 @@ def main() -> None:
              "capped/clamped, log truncation, by day) and exit; optional "
              "PATH overrides VERIF_ACCOUNTING_PATH / the default file",
     )
+    parser.add_argument("--task-create", action="store_true", help="Create a stage 6 task state (data/tasks/, observe-only accounting)")
+    parser.add_argument("--task-get", action="store_true", help="Print one task state with usage markers")
+    parser.add_argument("--task-list", action="store_true", help="List task states")
+    parser.add_argument("--task-update", action="store_true", help="Apply a structured delta to a task (status/next-step/tried/rejected/result/signature)")
+    parser.add_argument("--task-archive", action="store_true", help="Archive a done task into verification memory (needs --path/--start-line/--end-line citation)")
+    parser.add_argument("--task-id", type=str, default="", help="Task id (with --pack: record this pack as one task round; observe-only)")
+    parser.add_argument("--task-state", type=Path, default=None, help="Task state file path data/tasks/<task_id>.json (alternative to --task-id)")
+    parser.add_argument("--tasks-dir", type=Path, default=None, help="Task state directory (default data/tasks/ or VERIF_TASKS_DIR)")
+    parser.add_argument("--task-goal", type=str, default="", help="Task goal for --task-create")
+    parser.add_argument("--task-status", choices=TASK_STATUSES, default=None, help="Task status filter/update")
+    parser.add_argument("--next-step", type=str, default="", help="Task next step")
+    parser.add_argument("--tried", type=str, default="", help="Approach tried (task update)")
+    parser.add_argument("--rejected", type=str, default="", help="Rejected approach (task update)")
+    parser.add_argument("--rejected-reason", type=str, default="", help="Why the approach was rejected")
+    parser.add_argument("--result", choices=("packed", "pass", "fail", "unknown"), default=None, help="Round result (task update)")
+    parser.add_argument("--failure-tool", type=str, default="", help="Failure signature: tool name")
+    parser.add_argument("--failure-class", type=str, default="", help="Failure signature: failure class")
+    parser.add_argument("--key-error", type=str, default="", help="Failure signature: key error/assertion")
+    parser.add_argument("--output-tokens", type=int, default=None, help="Round output tokens (task update)")
     args = parser.parse_args()
 
     if args.accounting_report is not None:
@@ -490,6 +584,16 @@ def main() -> None:
         except AccountingConfigError as exc:
             parser.error(str(exc))
         print(format_report(target))
+        return
+
+    task_cmds = (args.task_create, args.task_get, args.task_list,
+                 args.task_update, args.task_archive)
+    if sum(bool(flag) for flag in task_cmds) > 1:
+        parser.error("choose only one task command")
+    if any(task_cmds):
+        if args.pack:
+            parser.error("task commands cannot be combined with --pack (use --task-id with --pack)")
+        _cmd_task(args)
         return
 
     memory_cmds = (
@@ -572,6 +676,8 @@ def main() -> None:
                     log_sources=log_sources or None,
                     entrypoint="cli-stepwise",
                     accounting=False if args.no_accounting else None,
+                    task_id=_task_id(args),
+                    task_store=_task_store(args) if _task_id(args) else None,
                 )
             except ValueError as exc:
                 parser.error(str(exc))
@@ -594,6 +700,8 @@ def main() -> None:
                 log_sources=log_sources or None,
                 entrypoint="cli",
                 accounting=False if args.no_accounting else None,
+                task_id=_task_id(args),
+                task_store=_task_store(args) if _task_id(args) else None,
             )
         except ValueError as exc:
             parser.error(str(exc))
