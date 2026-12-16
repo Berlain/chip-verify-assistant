@@ -50,3 +50,6 @@ notes/acceptance-packs/dashscope-eval/*-request.json
 notes/acceptance-packs/dashscope-eval/*-response.json
 notes/acceptance-packs/dashscope-eval/*-request-meta.json
 notes/acceptance-packs/dashscope-eval/run.log
+
+# Stage 5 usage accounting (observe-only, counts/flags; never commit)
+data/accounting/

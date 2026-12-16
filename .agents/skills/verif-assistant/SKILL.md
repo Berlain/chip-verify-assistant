@@ -12,7 +12,7 @@ description: >-
 
 ## 锁定约束
 
-- 预算分档：`lookup` 32K（默认，约 20K 检索、6K 验证记忆、6K 系统/任务说明，输出预留 8K）、`locate` 64K、`debug` 128K（输出预留 16K，含 32K 失败日志桶：`pack_context` 传 `log_file`/`log_text`/`log_item_ids` 填充，结构化头与 error 证据优先、带 `path:start-end` 引用；超桶时结果标 `log_truncated` 并列 `dropped_log_items`，须如实告知，不要假装日志完整。原始波形 FSDB/VPD/VCD 会被拒绝、不要传；日志不得离开研发网。非 debug 档传日志会报错，查规格/定位时日志走验证记忆）。裸 `input_budget` 上限仍是 64K，突破必须显式传 `tier="debug"`；128K 是任何配置都不能突破的硬顶。`qwen4-35b-A3B` 的官方上下文是 1M token，这不改变这些预算。不要填满这 1M，不要无理由提高档位：查规格用 lookup，定位代码确需更多材料才申请 locate，调试失败日志才申请 debug。现场 `max_tier` 封顶时请求会降档并在结果里标 `tier_capped`，看到该标记要如实告知，不要重试绕过。
+- 预算分档：`lookup` 32K（默认，约 20K 检索、6K 验证记忆、6K 系统/任务说明，输出预留 8K）、`locate` 64K、`debug` 128K（输出预留 16K，含 32K 失败日志桶：`pack_context` 传 `log_file`/`log_text`/`log_item_ids` 填充，结构化头与 error 证据优先、带 `path:start-end` 引用；超桶时结果标 `log_truncated` 并列 `dropped_log_items`，须如实告知，不要假装日志完整。原始波形 FSDB/VPD/VCD 会被拒绝、不要传；日志不得离开研发网。非 debug 档传日志会报错，查规格/定位时日志走验证记忆）。裸 `input_budget` 上限仍是 64K，突破必须显式传 `tier="debug"`；128K 是任何配置都不能突破的硬顶。`qwen4-35b-A3B` 的官方上下文是 1M token，这不改变这些预算。不要填满这 1M，不要无理由提高档位：查规格用 lookup，定位代码确需更多材料才申请 locate，调试失败日志才申请 debug。现场 `max_tier` 封顶时请求会降档并在结果里标 `tier_capped`，看到该标记要如实告知，不要重试绕过。 每次打包自动计账（阶段 5 只观测不限流，记录只含计数与标记）；结果里 `accounting_warning` 非空时如实告知计账未落盘，不要因此重试打包。
 - 每一条打包内容都必须带 `path:start-end` 引用。
 - 首包不够时用分步取证（`pack_context_stepwise` 或换一个更具体的 query 再 `pack_context`）。后续包**一次一个**送给模型，绝不拼接，也不要拼成一个更大的窗口。
 - 不要把漏掉的切片硬塞进无关的包。

@@ -521,6 +521,9 @@ def pack_context_stepwise(
     memory_k: int = 32,
     max_followups: int = DEFAULT_MAX_FOLLOWUPS,
     log_sources: Iterable[Any] | None = None,
+    entrypoint: str = "stepwise",
+    accounting: bool | None = None,
+    accounting_path: Any = None,
 ) -> StepwiseContext:
     """Run the first pack, then bounded follow-up packs from its evidence.
 
@@ -546,6 +549,9 @@ def pack_context_stepwise(
         diversify_types=diversify_types,
         memory_store=memory_store,
         memory_k=memory_k,
+        entrypoint=entrypoint,
+        accounting=accounting,
+        accounting_path=accounting_path,
     )
     first = pack_context(store, query=query, log_sources=log_sources, **pack_kwargs)
     steps = [

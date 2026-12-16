@@ -7,6 +7,7 @@ from typing import Any
 
 from ingest.logs import LOG_KINDS, classify_parsed_log, ingest_log, parse_log, search_similar_failures
 from ingest.memory import MEMORY_TYPES, MemoryStore
+from ingest.accounting import accounting_enabled, accounting_path
 from ingest.budget_config import BudgetConfig, resolve_budget_config
 from ingest.pack import (
     DEFAULT_CANDIDATE_K,
@@ -23,6 +24,15 @@ from ingest.store import ChunkStore
 
 from .pack_export import ASSEMBLY_ORDER, export_pack
 from .paths import index_path, memory_path, project_root
+
+
+def _accounting_info() -> dict[str, Any]:
+    """Stage 5 observe-only accounting state for get_budget."""
+    try:
+        return {"enabled": accounting_enabled(), "path": str(accounting_path()),
+                "observe_only": True}
+    except ValueError as exc:  # misconfiguration is reported, not hidden
+        return {"enabled": None, "error": str(exc), "observe_only": True}
 
 
 def _tags(value: Any) -> list[str]:
@@ -214,6 +224,7 @@ class VerifTools:
                 for name, spec in TIERS.items()
             },
             "assembly_order": list(ASSEMBLY_ORDER),
+            "accounting": _accounting_info(),
             "notes": (
                 "Budget tiers: lookup 32K (default, ~20K retrieved / 6K memory / "
                 "6K instructions), locate 64K, debug 128K (the only tier above "
@@ -289,6 +300,7 @@ class VerifTools:
             candidate_k=int(k) if k is not None else DEFAULT_CANDIDATE_K,
             memory_store=mem_store,
             log_sources=sources or None,
+            entrypoint="mcp",
         )
         out: dict[str, Any] = {
             "query": result.query,
@@ -321,6 +333,8 @@ class VerifTools:
             "packed_log_items": len(result.log_items),
             "dropped_log": len(result.dropped_log),
             "log_truncated": result.log_truncated,
+            "accounting_recorded": result.accounting_recorded,
+            "accounting_warning": result.accounting_warning,
             "log_citations": [_cite_log(item) for item in result.log_items],
             "dropped_log_items": [
                 {"source": d.source, "reason": d.reason, "tokens": d.tokens,
@@ -385,6 +399,7 @@ class VerifTools:
             memory_store=mem_store,
             max_followups=int(max_followups) if max_followups is not None else DEFAULT_MAX_FOLLOWUPS,
             log_sources=sources or None,
+            entrypoint="mcp-stepwise",
         )
         out = result.summary()
         out["memory_attached"] = mem_store is not None
@@ -401,6 +416,8 @@ class VerifTools:
         out["packed_log_items"] = len(first.log_items)
         out["dropped_log"] = len(first.dropped_log)
         out["log_truncated"] = first.log_truncated
+        out["accounting_recorded"] = first.accounting_recorded
+        out["accounting_warning"] = first.accounting_warning
         out["log_citations"] = [_cite_log(item) for item in first.log_items]
         trail = []
         for step in result.steps:
