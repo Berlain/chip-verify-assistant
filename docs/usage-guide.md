@@ -38,7 +38,7 @@
 - **单请求输入硬顶 128K**，写死在代码里，任何配置不能突破。debug 最坏 128K 输入 + 16K 输出 = 144K，离 512K 很远，余量留给并发。
 - **裸 `--budget` / `input_budget` 上限 64K**。突破 64K 必须显式声明 `--tier debug`（或 MCP `tier="debug"`），防止随手把预算拉满吃并发。`--tier` 与 `--budget` 同时给时，`--budget` 是该档总量的上限，桶按比例缩放（指令桶有 4K 地板）。
 - 超出档位/上限的请求**钳制并标记**，不静默：summary 里 `budget_clamped`、`tier_capped`（见第 4 节）。
-- **只计账不限停**：档位、轮次、总量、无进展目前全部只记录和标记，不阻断、不终止任务。观测约两周后用真实数据校准阈值，再决定是否限停（第 8 节）。
+- **任务级限停默认开启**（A5）：轮次（debug 20/locate 10）、同签名连续 3 轮、总 token 2M、sim 连续 timeout 3 次到限即在轮次边界优雅停，pack/sim 拒绝新一轮并给出停止摘要；阈值在 `configs/budget.toml` 的 `[stop]` 段可调，现场校准期可关（`VERIF_STOP_ENABLED=off` 回到只计账）。判定是确定性代码，模型不判停、也没有续跑工具——续跑是人工带外动作（6.3）。
 - 组装顺序固定为稳定前缀优先：**系统提示 → 验证记忆 → 检索材料 → 失败日志（仅 debug）→ 用户问题最后**，配合 vLLM prefix caching 复用前缀。内容与引用不变，只规定拼接顺序。
 
 ---
@@ -170,11 +170,20 @@ query 写法：短、用模块名+关键字+信号/寄存器名（如 `quad SPI 
 
 ### 4.1 配置文件与环境变量
 
-只暴露**档位名**，分桶比例不开放配置（桶比例是设计决策，不是现场旋钮）。`configs/budget.toml` 出厂两字段全注释，零配置行为与分档前完全一致：
+只暴露**档位名**与 **A5 限停阈值**（`[stop]` 段），分桶比例不开放配置（桶比例是设计决策，不是现场旋钮）。`configs/budget.toml` 出厂字段全注释，零配置即参考阈值默认启用限停：
 
 ```toml
 # default_tier = "lookup"   # lookup | locate | debug
 # max_tier = "debug"        # 现场上限；更高申请降档并标 tier_capped，不拒绝
+[stop]                      # A5 限停阈值，改阈值只改这里不改代码
+# enabled = true            # false = 只计账（阶段 6），校准期开关
+# debug_rounds = 20         # locate_rounds = 10，lookup 默认不限
+# no_progress_rounds = 3    # 同签名连续轮次
+# total_tokens = 2000000    # harness 总账口径（见 6.3）
+# sim_consecutive_timeouts = 3
+# sim_runs_per_round = 8    # 单轮上限；regress.toml [limits] 优先
+# sim_seconds_total = 1800
+# tool_calls_per_round = 64
 ```
 
 取消注释即团队级设置；**现场差异走环境变量，不要改文件**（避免每台机器一份分叉配置）：
@@ -224,6 +233,7 @@ PYTHONPATH=src python3 -m verif_mcp
 | `VERIF_TASKS_DIR` | `data/tasks` | 任务状态目录，不进版本管理 |
 | `VERIF_PACK_DIR` | 未设 | 设为模型可读的工作区目录时，pack 正文写成分块文件、结果只回统计+引用+路径（见 5.3） |
 | `VERIF_BUDGET_TIER` / `VERIF_BUDGET_MAX_TIER` | 未设 | 见第 4 节 |
+| `VERIF_STOP_ENABLED` | 开 | `off` 关限停回到只计账（校准期）；阈值在 `[stop]` 段 |
 | `VERIF_ACCOUNTING` / `VERIF_ACCOUNTING_PATH` | 开 / `data/accounting/pack_usage.jsonl` | 见第 8 节 |
 
 不接 harness 的冒烟（不调用模型）：`PYTHONPATH=src python3 -m verif_mcp.smoke`。注意它用的是仓库自带样例索引/日志验证工具链，真实项目接线后还要用真实索引各调一次 `get_budget` 和 `pack_context` 确认。
@@ -284,6 +294,7 @@ harness 工作目录不是仓库时，`args` 换成 `scripts/verif-mcp` 绝对�
 | `memory_search_similar` | 按失败类/指纹召回相似历史失败 | `query` 和/或 `from_file`，`k` 默认 8 |
 | `task_create` / `task_get` / `task_list` | 建/读/列任务状态 | create 必填 `goal`；list 可按 `status` 过滤 |
 | `task_update` | 结构化增量回写一轮结果 | `task_id` 必填；见 6.3 |
+| `task_check_stop` | 轮次边界限停判定（确定性代码判，harness 执行停） | `task_id` 必填；返回 continue/stop+原因+停止摘要 |
 | `task_archive` | done 任务归档为带引用 conclusion（含 claim_check） | `task_id`+`path`+`start_line`+`end_line` 必填 |
 
 `log_kind` 取值：`auto`（默认，自动识别）/`vcs_compile`/`vcs_sim`/`verdi_text`。
@@ -320,7 +331,7 @@ CLI 等价见 3.5。首包缺关键切片时用 `pack_context_stepwise` 或换�
 
 ### 6.3 debug 多轮闭环
 
-场景：仿真失败，要多轮假设—验证。流程：建任务 → 每轮 pack 带日志+task_id → 模型给假设/下一步 → 人跑仿真 → task_update 回写 → 下一轮 → 解决后归档。
+场景：仿真失败，要多轮假设—验证。流程：建任务 → 每轮开始 `task_check_stop` 查判定 → pack 带日志+task_id → 模型给假设/下一步 → 人跑仿真 → task_update 回写 → 下一轮 → 解决后归档。
 
 **第 0 步：日志先入记忆（可选但推荐）**，让失败可被后续任务召回：
 
@@ -372,7 +383,9 @@ CLI 等价：`--pack <索引> --query "..." --tier debug --log-file <日志> --t
 
 - `tried` 是 `{approach, result}`，`rejected` 是 `{approach, reason}`，也可传对象数组。**传对象，不要传 JSON 字符串**（服务端会容错解析 JSON 字符串、纯文本转结构，坏 JSON 报错点名字段——容错是兜底，不是规范写法）。被否决方案不要重复提议，否决原因全程保留在任务摘要里就是为这个。
 - **失败签名** = 工具 + 失败类 + 关键错误/断言 + 路径，行号/时间戳/十六进制地址会被剥掉：同一失败换 seed、换时间重跑签名不变，真有进展签名才变。`result: "pass"` 清除连续同签名计数。
-- **无进展标记**：同签名连续 3 轮标 `no_progress`；轮次超参考值（debug 20 / locate 10）标 `over_round_budget`；总 token 超 2M 标 `over_token_budget`。全是标记、**不停止任务**，看到标记如实告知并继续，不要为消标记改签名凑数。标记出现在 `task_usage`（pack 结果和 `task_get` 都有）。
+- **限停判定（A5）**：同签名连续 3 轮、轮次到参考值（debug 20 / locate 10）、harness 总 token 到 2M、sim 连续 timeout 3 次，任一到限即停——停在轮次边界，`task_check_stop` 返回 `action: "stop"` 与停止摘要（目标/已试/否决/当前签名/续跑记录/下一步，标 `unresolved`，不是成功结论）；pack/sim 对已停任务返回 `budget_exhausted` 拒绝新一轮。到达限额的那一轮 pack 结果带 `task_stop_summary`。不要为消标记改签名凑数。标记出现在 `task_usage`（pack 结果和 `task_get` 都有）。
+- **两本账口径（M1）**：总 token 判定读任务状态里的 harness 总账（轮次边界由确定性代码/harness 写入），pack 计账 JSONL 只作审计与校准样本，不作判定源。harness 若有 pack 之外的 token（模型输出/工具调用），在轮次边界用 CLI 写累计值：`--task-harness-total <累计token> --task-id <id>`（仅 CLI，模型改不了自己的总量）。旧任务有轮次但没写过总账时 `task_check_stop` 会明确报错，不拿 pack 账冒充——按提示补写即可。
+- **续跑（人工带外，模型无此工具）**：停下后由人决定是否加额度：`--task-resume --task-id <id> --resume-by <发起者> --resume-reason "<原因>" --grant-rounds N / --grant-tokens N / --grant-no-progress-rounds N / --grant-sim-timeouts N`。发起者、次数、原因进任务状态与停止摘要；**不重置同签名计数**，只抬限额——无进展停必须显式给 `--grant-no-progress-rounds`，之后同签名继续从原计数累加。
 - 模型只产结构化增量，**不直接编辑 `data/tasks/` 状态文件**。状态文件损坏、task_id 非法/不存在都明确报错，不静默覆盖；写入是原子写（临时文件+重命名）。
 - CLI 等价：`--task-update --task-id <id> --result fail --failure-tool vcs --failure-class ... --key-error ... --tried "..." --rejected "..." --rejected-reason "..." --next-step "..."`（`--tried`/`--rejected` 接受纯文本或 JSON 对象/数组字符串）。
 
@@ -472,7 +485,7 @@ PYTHONPATH=src python3 -m ingest.cli --accounting-report
 1. 跑 `--accounting-report` 看档位配比（修正设计假设的 lookup:locate:debug = 7:2:1）、封顶/钳制频次、日志截断率。
 2. 任务层看轮次分布、同签名无进展标记分布、总 token 分布，据此校准上面四个参考值。
 3. **并发配额**：把同一时间窗的计账与 vLLM 指标对齐——running/waiting 请求数、KV cache 使用率、TTFT 分位数、prefix cache 命中率（指标名以现场 vLLM 版本为准）。用 KV 总块数与单请求占用估并发上限（×0.8 安全系数）。**现场待确认：vLLM 参数**（`--max-model-len` 是否 512K、量化精度、tensor parallel 是否跨两卡、`--enable-prefix-caching` 是否开、启动日志 KV 总块数与块大小）——组装顺序的 prefix 收益和并发账都依赖它。
-4. 决定是否给 debug 设并发上限、是否从只计账升级到限停（含无进展停）。升级需另行决策，不自动生效；限停执行方是 harness 循环控制器（每轮开始前查判定、优雅停在轮次边界），MCP 只能判定不能终止。
+4. 决定是否给 debug 设并发上限；限停已默认开启（A5），用计账与任务分布校准 `[stop]` 阈值，校准前不收紧，校准期可临时 `VERIF_STOP_ENABLED=off`。限停执行方是 harness 循环控制器（每轮开始前 `task_check_stop` 查判定、优雅停在轮次边界），MCP 只判定不终止循环。
 
 ---
 

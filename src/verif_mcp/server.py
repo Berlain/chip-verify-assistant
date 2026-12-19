@@ -120,7 +120,7 @@ def _tool_schemas() -> list[dict[str, Any]]:
                         "enum": ["auto", "vcs_compile", "vcs_sim", "verdi_text"],
                         "default": "auto",
                     },
-                    "task_id": {"type": "string", "description": "Optional stage 6 task id: records this pack as one task round (observe-only, never stops) and returns task_summary_text for the instruction bucket."},
+                    "task_id": {"type": "string", "description": "Optional task id: records this pack as one task round and returns task_summary_text for the instruction bucket. A task at a stop limit refuses the pack with budget_exhausted (see task_check_stop)."},
                 },
                 "required": ["query"],
             },
@@ -174,7 +174,7 @@ def _tool_schemas() -> list[dict[str, Any]]:
                         "default": "auto",
                     },
                     "max_followups": {"type": "integer", "default": 8, "minimum": 0},
-                    "task_id": {"type": "string", "description": "Optional stage 6 task id: first pack counts as one task round (observe-only)."},
+                    "task_id": {"type": "string", "description": "Optional task id: first pack counts as one task round; a stopped task refuses with budget_exhausted."},
                 },
                 "required": ["query"],
             },
@@ -294,9 +294,13 @@ def _tool_schemas() -> list[dict[str, Any]]:
             "description": (
                 "Create a long-running task state file (data/tasks/<task_id>.json, "
                 "not version-controlled): goal, tier, tried/rejected, current "
-                "failure, next step, round/token accounting. Observe-only: "
-                "thresholds (debug 20 / locate 10 rounds, same failure signature "
-                "3 rounds, 2M tokens) only set markers, never stop the task."
+                "failure, next step, round/token accounting. Stop enforcement "
+                "is on by default (debug 20 / locate 10 rounds, same failure "
+                "signature 3 rounds, 2M harness tokens, 3 consecutive sim "
+                "timeouts; thresholds in configs/budget.toml [stop]): at a "
+                "limit the task stops gracefully at the round boundary and "
+                "pack/sim_run refuse new work. Judge with task_check_stop "
+                "before each round."
             ),
             "inputSchema": {
                 "type": "object",
@@ -313,7 +317,7 @@ def _tool_schemas() -> list[dict[str, Any]]:
         },
         {
             "name": "task_get",
-            "description": "Read one task state with usage summary and observe-only markers.",
+            "description": "Read one task state with usage summary, stop markers and resume records.",
             "inputSchema": {
                 "type": "object",
                 "properties": {"task_id": {"type": "string"}},
@@ -341,7 +345,9 @@ def _tool_schemas() -> list[dict[str, Any]]:
                 "signature). Send tried/rejected as objects or arrays of "
                 "objects, not JSON-encoded strings (a JSON string is "
                 "tolerated and parsed; malformed JSON errors naming the "
-                "field). Markers only; nothing is stopped."
+                "field). Recording an outcome never refuses; stopping is "
+                "judged at the round boundary by task_check_stop and "
+                "enforced by pack/sim_run refusing new work."
             ),
             "inputSchema": {
                 "type": "object",
@@ -364,6 +370,30 @@ def _tool_schemas() -> list[dict[str, Any]]:
                     "output_tokens": {"type": "integer"},
                 },
                 "required": ["task_id"],
+            },
+        },
+        {
+            "name": "task_check_stop",
+            "description": (
+                "Deterministic stop judgement for one task (debug-loop A5): "
+                "call at each round boundary before starting a new round. "
+                "Returns action continue/stop with the triggered dimensions "
+                "(rounds, harness total tokens, same-signature no-progress, "
+                "consecutive sim timeouts), usage vs effective limits "
+                "(including human resume grants), and -- when stopped -- a "
+                "stop_summary (goal, tried/rejected, current signature, "
+                "resume records, next step; unresolved, not a success). "
+                "This tool only judges; the harness loop executes the "
+                "graceful stop. pack/sim_run also refuse new work for a "
+                "stopped task. There is no resume tool: resuming is a "
+                "human out-of-band action, so when stopped, report the "
+                "summary and wait -- do not retry around the stop."
+            ),
+            "inputSchema": {
+                "type": "object",
+                "properties": {"task_id": {"type": "string"}},
+                "required": ["task_id"],
+                "additionalProperties": False,
             },
         },
         {
@@ -594,6 +624,8 @@ def bind_tools(svc: VerifTools) -> dict[str, ToolHandler]:
             rejected=args.get("rejected"),
         ),
         "task_get": lambda args: svc.task_get(task_id=args.get("task_id", "") or ""),
+        "task_check_stop": lambda args: svc.task_check_stop(
+            task_id=args.get("task_id", "") or ""),
         "task_list": lambda args: svc.task_list(status=args.get("status")),
         "task_update": lambda args: svc.task_update(
             task_id=args.get("task_id", "") or "",

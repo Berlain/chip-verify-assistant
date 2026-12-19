@@ -88,6 +88,19 @@ class SchemaAndBindingTests(unittest.TestCase):
             # tier total apply instead of forcing the legacy 32K.
             self.assertNotIn("default", props["input_budget"], name)
 
+    def test_check_stop_tool_and_no_resume_tool(self):
+        # A5/H4: task_check_stop is the model-facing judge; resume
+        # must not exist in the MCP tool list or the SKILL tool list.
+        names = [t["name"] for t in _tool_schemas()]
+        self.assertIn("task_check_stop", names)
+        self.assertNotIn("task_resume", names)
+        self.assertEqual(set(names), set(bind_tools(_tools())))
+        skill = (Path(__file__).resolve().parents[1]
+                 / ".agents/skills/verif-assistant/SKILL.md")
+        self.assertNotIn("task_resume", skill.read_text(encoding="utf-8"))
+        self.assertIn("task_check_stop",
+                      skill.read_text(encoding="utf-8"))
+
     def test_invalid_tier_rejected_before_packing(self):
         handlers = bind_tools(_tools())
         with mock.patch.dict(os.environ, {}, clear=True):

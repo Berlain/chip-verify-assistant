@@ -98,7 +98,7 @@ def run() -> int:
         env["VERIF_MEMORY"] = str(smoke_memory)
         # Deterministic budget behaviour regardless of the caller's shell.
         for var in ("VERIF_BUDGET_TIER", "VERIF_BUDGET_MAX_TIER", "VERIF_BUDGET_CONFIG",
-                    "VERIF_ACCOUNTING"):
+                    "VERIF_ACCOUNTING", "VERIF_STOP_ENABLED"):
             env.pop(var, None)
         # Stage 5 accounting goes to the smoke temp dir, never the repo data/.
         smoke_accounting = tmp / "pack_usage.jsonl"
@@ -133,11 +133,14 @@ def run() -> int:
 
             listed = _rpc(proc, "tools/list", {}, req_id=2)
             names = [t["name"] for t in (listed.get("result") or {}).get("tools") or []]
-            expected = {"search_chunks", "pack_context", "pack_context_stepwise", "memory_search", "memory_write", "memory_list", "memory_ingest_log", "get_budget", "task_create", "task_get", "task_list", "task_update", "task_archive",
+            expected = {"search_chunks", "pack_context", "pack_context_stepwise", "memory_search", "memory_write", "memory_list", "memory_ingest_log", "get_budget", "task_create", "task_get", "task_list", "task_update", "task_check_stop", "task_archive",
                        "sim_doctor", "sim_run"}
             missing = expected - set(names)
             if missing:
                 raise SmokeError(f"tools/list missing {missing}; got {names}")
+            # H4: resume must never enter the model tool surface.
+            if "task_resume" in names:
+                raise SmokeError("task_resume must not be an MCP tool (H4)")
             print(f"tools: {', '.join(names)}")
             schemas = {t["name"]: t for t in (listed.get("result") or {}).get("tools") or []}
             for tool_name in ("pack_context", "pack_context_stepwise", "get_budget"):
@@ -378,6 +381,11 @@ def run() -> int:
             if (updated.get("tried") or [{}])[-1].get("approach") != "raise timeout" \
                     or (updated.get("rejected") or [{}])[-1].get("reason") != "spec forbids":
                 raise SmokeError(f"JSON-string delta not parsed: {raw}")
+            decision, err, raw = _call_tool(
+                proc, "task_check_stop", {"task_id": "smoke-task"}, 24)
+            if err or decision.get("action") != "continue" \
+                    or decision.get("enabled") is not True:
+                raise SmokeError(f"task_check_stop wrong: {raw}")
             listed_tasks, err, raw = _call_tool(proc, "task_list", {}, 17)
             if err or not any(r["task_id"] == "smoke-task"
                               for r in listed_tasks.get("tasks") or []):
@@ -402,7 +410,7 @@ def run() -> int:
                     archived["claim_check"].get("status") not in (
                         "ok", "warning", "unchecked"):
                 raise SmokeError(f"archive claim_check missing: {raw}")
-            print("task tools ok: create/pack-round/update/list/archive, observe-only")
+            print("task tools ok: create/pack-round/update/check-stop/list/archive, stop enforcement on, no resume tool")
 
             # A1 sim runner: doctor reports tools honestly; an
             # unregistered case is rejected; raw top is rejected;

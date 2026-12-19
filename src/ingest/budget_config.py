@@ -1,13 +1,19 @@
-"""Budget tier configuration (stage 2 of docs/budget-tiers-design.md).
+"""Budget tier + stop-limit configuration.
 
 Priority, low to high: code defaults < configs/budget.toml < environment
-(VERIF_BUDGET_TIER / VERIF_BUDGET_MAX_TIER) < CLI/MCP parameters.
+(VERIF_BUDGET_TIER / VERIF_BUDGET_MAX_TIER / VERIF_STOP_ENABLED) <
+CLI/MCP parameters.
 
-Only tier names are configurable here. Bucket ratios stay an internal
-design decision and are deliberately not exposed in the file or the
-environment. Invalid values raise BudgetConfigError naming the field;
-nothing is silently ignored. A requested tier above max_tier is not an
-error: resolve_tier downgrades it and marks tier_capped in the summary.
+Tier names and the A5 stop thresholds (``[stop]`` table, debug-loop
+design section 5) are configurable here; bucket ratios stay an internal
+design decision and are deliberately not exposed. Changing a stop
+threshold is a config edit, never a code change. Invalid values raise
+BudgetConfigError naming the field; nothing is silently ignored. A
+requested tier above max_tier is not an error: resolve_tier downgrades
+it and marks tier_capped in the summary. Stop enforcement defaults to
+enabled at the reference thresholds; ``enabled = false`` in ``[stop]``
+or ``VERIF_STOP_ENABLED=off`` restores stage-6 observe-only accounting
+for the site calibration period.
 """
 
 from __future__ import annotations
@@ -19,11 +25,20 @@ from pathlib import Path
 from typing import Mapping
 
 from .pack import DEFAULT_TIER, HARD_MAX_INPUT_BUDGET, TIERS
+from .tasks import DEFAULT_STOP_LIMITS, StopLimits, TaskError
 
 ENV_TIER = "VERIF_BUDGET_TIER"
 ENV_MAX_TIER = "VERIF_BUDGET_MAX_TIER"
 ENV_CONFIG_PATH = "VERIF_BUDGET_CONFIG"
+ENV_STOP_ENABLED = "VERIF_STOP_ENABLED"
 _KNOWN_FIELDS = ("default_tier", "max_tier")
+# [stop] fields: enabled (bool) + thresholds (positive number; 0
+# disables that dimension). Names match StopLimits fields.
+_STOP_FIELDS = (
+    "enabled", "lookup_rounds", "locate_rounds", "debug_rounds",
+    "no_progress_rounds", "total_tokens", "sim_consecutive_timeouts",
+    "sim_runs_per_round", "sim_seconds_total", "tool_calls_per_round",
+)
 
 
 class BudgetConfigError(ValueError):
@@ -62,29 +77,50 @@ def _validate_tier(value: object, field: str) -> str:
 
 
 def _parse_toml_fallback(text: str, path: Path) -> dict:
-    """Minimal parser for flat ``key = "value"`` files (Python < 3.11).
+    """Minimal parser for the budget.toml shape (Python < 3.11).
 
-    Only the shape configs/budget.toml uses is supported; anything else
-    is a clear error rather than a guess.
+    Supports flat ``key = "value"`` tier lines plus a ``[stop]`` table
+    of bool/number values; anything else is a clear error rather than
+    a guess.
     """
-    data: dict[str, str] = {}
+    data: dict = {}
+    section: dict | None = None
     for lineno, raw in enumerate(text.splitlines(), 1):
         line = raw.strip()
         if not line or line.startswith("#"):
             continue
-        match = re.fullmatch(r'([A-Za-z_][A-Za-z0-9_]*)\s*=\s*"([^"]*)"\s*(?:#.*)?', line)
+        header = re.fullmatch(r"\[([A-Za-z_][A-Za-z0-9_]*)\]", line)
+        if header:
+            if header.group(1) != "stop":
+                raise BudgetConfigError(
+                    f"{path}:{lineno}: unknown table "
+                    f"[{header.group(1)}]; only [stop] is supported")
+            section = data.setdefault("stop", {})
+            continue
+        match = re.fullmatch(
+            r'([A-Za-z_][A-Za-z0-9_]*)\s*=\s*'
+            r'("[^"]*"|true|false|[0-9]+(?:\.[0-9]+)?)\s*(?:#.*)?', line)
         if not match:
             raise BudgetConfigError(
                 f"{path}:{lineno}: unsupported TOML syntax without tomllib "
                 "(Python < 3.11 fallback only accepts flat key = \"value\" "
-                "lines); upgrade Python or simplify the file"
-            )
-        data[match.group(1)] = match.group(2)
+                "lines and a [stop] table of bool/number values); "
+                "upgrade Python or simplify the file")
+        key, raw_value = match.group(1), match.group(2)
+        if raw_value.startswith('"'):
+            value: object = raw_value[1:-1]
+        elif raw_value in ("true", "false"):
+            value = raw_value == "true"
+        elif "." in raw_value:
+            value = float(raw_value)
+        else:
+            value = int(raw_value)
+        target = section if section is not None else data
+        target[key] = value
     return data
 
-
-def load_config_file(path: Path) -> dict[str, str]:
-    """Parse and validate configs/budget.toml; unknown fields are errors."""
+def _load_raw_config(path: Path) -> dict:
+    """Parse budget.toml (tiers + [stop]); unknown fields are errors."""
     try:
         raw = path.read_bytes()
     except OSError as exc:
@@ -98,15 +134,100 @@ def load_config_file(path: Path) -> dict[str, str]:
             data = tomllib.loads(raw.decode("utf-8"))
         except Exception as exc:
             raise BudgetConfigError(f"{path}: invalid TOML ({exc})") from exc
-    unknown = sorted(set(data) - set(_KNOWN_FIELDS))
+    unknown = sorted(set(data) - set(_KNOWN_FIELDS) - {"stop"})
     if unknown:
         raise BudgetConfigError(
-            f"{path}: unknown field(s) {unknown}; only {_KNOWN_FIELDS} are "
-            "configurable (bucket sizes are not exposed)"
+            f"{path}: unknown field(s) {unknown}; only {_KNOWN_FIELDS} "
+            "and the [stop] table are configurable (bucket sizes are "
+            "not exposed)"
         )
+    stop = data.get("stop")
+    if stop is not None:
+        if not isinstance(stop, dict):
+            raise BudgetConfigError(
+                f"{path}: [stop] must be a table, got {stop!r}")
+        unknown_stop = sorted(set(stop) - set(_STOP_FIELDS))
+        if unknown_stop:
+            raise BudgetConfigError(
+                f"{path}: [stop] unknown field(s) {unknown_stop}; "
+                f"only {_STOP_FIELDS} are configurable")
+    return data
+
+
+def load_config_file(path: Path) -> dict[str, str]:
+    """Parse and validate configs/budget.toml tier fields.
+
+    The [stop] table is validated for shape here too (unknown fields
+    error); use resolve_stop_limits for its values.
+    """
+    data = _load_raw_config(path)
     return {field: _validate_tier(data[field], f"{path}: {field}")
             for field in _KNOWN_FIELDS if field in data}
 
+
+def _stop_limits_from_table(stop: dict, path: Path | None) -> StopLimits:
+    """StopLimits from a [stop] table; 0 disables one dimension."""
+    kwargs: dict = {}
+    for field_name in _STOP_FIELDS:
+        if field_name not in stop:
+            continue
+        value = stop[field_name]
+        where = f"{path}: stop.{field_name}" if path else f"stop.{field_name}"
+        if field_name == "enabled":
+            if not isinstance(value, bool):
+                raise BudgetConfigError(
+                    f"{where}: expected true/false, got {value!r}")
+            kwargs[field_name] = value
+            continue
+        if isinstance(value, bool) or not isinstance(value, (int, float)):
+            raise BudgetConfigError(
+                f"{where}: expected a positive number (0 disables "
+                f"the dimension), got {value!r}")
+        if value < 0:
+            raise BudgetConfigError(
+                f"{where}: must not be negative, got {value!r}")
+        kwargs[field_name] = None if value == 0 else value
+    try:
+        return StopLimits(**{**{
+            name: getattr(DEFAULT_STOP_LIMITS, name)
+            for name in _STOP_FIELDS}, **kwargs})
+    except TaskError as exc:
+        raise BudgetConfigError(str(exc)) from exc
+
+
+def resolve_stop_limits(
+    environ: Mapping[str, str] | None = None,
+    config_path: Path | None = None,
+) -> StopLimits:
+    """Effective A5 stop limits: code defaults < [stop] file < env.
+
+    ``VERIF_STOP_ENABLED`` (on/off/true/false/1/0) overrides only the
+    enabled switch -- the calibration-period escape hatch. Thresholds
+    themselves live in configs/budget.toml ``[stop]`` so a site tunes
+    them without code changes. Invalid values name the field/variable.
+    """
+    env = os.environ if environ is None else environ
+    path = config_path if config_path is not None else find_config_path(env)
+    limits = DEFAULT_STOP_LIMITS
+    if path is not None and path.is_file():
+        data = _load_raw_config(path)
+        if isinstance(data.get("stop"), dict):
+            limits = _stop_limits_from_table(data["stop"], path)
+    raw_enabled = env.get(ENV_STOP_ENABLED, "").strip().lower()
+    if raw_enabled:
+        if raw_enabled in ("on", "true", "1", "yes"):
+            enabled = True
+        elif raw_enabled in ("off", "false", "0", "no"):
+            enabled = False
+        else:
+            raise BudgetConfigError(
+                f"{ENV_STOP_ENABLED}={raw_enabled!r}: expected on/off "
+                "(true/false/1/0 also accepted)")
+        if enabled != limits.enabled:
+            limits = StopLimits(**{
+                **{name: getattr(limits, name) for name in _STOP_FIELDS},
+                "enabled": enabled})
+    return limits
 
 def find_config_path(environ: Mapping[str, str]) -> Path | None:
     """Locate budget.toml: explicit env path, then cwd, then repo root."""
@@ -187,6 +308,7 @@ def check_budget_config(
     """
     try:
         cfg = resolve_budget_config(environ=environ, config_path=config_path)
+        stop = resolve_stop_limits(environ=environ, config_path=config_path)
     except BudgetConfigError as exc:
         return False, [f"FAIL  budget config: {exc}"]
     lines = [
@@ -195,6 +317,14 @@ def check_budget_config(
         + (f"{cfg.max_tier} (source: {cfg.max_tier_source})"
            if cfg.max_tier else "(unset, hard top 128K applies)"),
     ]
+    lines.append(
+        "OK    stop enforcement "
+        + ("enabled (debug 20 / locate 10 rounds, same-signature "
+           f"{stop.no_progress_rounds}, total tokens {stop.total_tokens}; "
+           "thresholds in configs/budget.toml [stop])"
+           if stop.enabled else
+           "disabled (observe-only accounting; VERIF_STOP_ENABLED=on "
+           "or [stop] enabled=true to enforce)"))
     if cfg.config_path is not None:
         lines.append("OK    configs/budget.toml parsed and within the hard top")
     return True, lines

@@ -267,6 +267,19 @@ case/test/defines 白名单与 `log_policy`）：
 
 ## 5. 第 3 步：限停执行
 
+> 落地状态（A5）：本节契约已实现——`evaluate_stop(state, limits)`
+> 纯函数判定（`src/ingest/tasks.py`）、MCP `task_check_stop` + CLI
+> `--task-check-stop`（exit 0 continue / 3 stop）同实现、pack/sim_run
+> 对已停任务同步拒绝并回 `budget_exhausted` + 停止摘要、续跑仅人工
+> CLI `--task-resume`（不注册 MCP、不进 SKILL 工具清单，单测断言）、
+> 阈值进 `configs/budget.toml` `[stop]` 段（改阈值不改代码，
+> `VERIF_STOP_ENABLED=off` 回到只计账供校准期）。单轮参考值定为
+> `sim_runs_per_round=8`、`sim_seconds_total=1800`、
+> `tool_calls_per_round=64`（任务级 pack/sim_run 调用计数；注册表
+> `[limits]` 设值时优先）。合并顺序仍按第 8 节：A5 在 A4 基线之后
+> 合并，基线轮次分布回来后校准阈值、校准前不收紧。dsh 闭环实测
+> 三种停各一次仍待现场/评测 harness 接入后补（见验收行）。
+
 - 判定函数 `evaluate_stop(state, limits) -> StopDecision` 纯函数读任务
   状态，limits 覆盖全部维度（审查 H5：只管轮次/token 管不住单轮内
   反复 sim 的时间与费用）：
@@ -302,10 +315,13 @@ case/test/defines 白名单与 `log_policy`）：
   现场两周计账数据回来后校准阈值，校准前不收紧。
 - 硬杀仅用于失控进程（sim 超时、工具挂死），不用于任务级停止。
 
-验收：判定函数单测全分支（含单轮三维度）；dsh 闭环实测触发无进展停、
-轮次停、单轮 sim 上限拒绝各一次；模型工具清单无 `task_resume` 的
-断言单测；人工 CLI 续跑后可继续且签名计数不重置；并行扣账无双花
-单测；关闭限停时行为与阶段 6 一致。
+验收：判定函数单测全分支（含单轮三维度）✓（`tests/test_task_state.py`
+StopEnforcementTest，CI 门禁内）；dsh 闭环实测触发无进展停、轮次停、
+单轮 sim 上限拒绝各一次——待 A4 harness 接入后补，云端已以
+pack/sim 拒绝单测覆盖同路径；模型工具清单无 `task_resume` 的断言
+单测 ✓（MCP 工具表 + SKILL 文本，`tests/test_mcp_budget_tiers.py`）；
+人工 CLI 续跑后可继续且签名计数不重置 ✓；并行扣账无双花单测 ✓
+（reserve_round/reserve_sim 多线程）；关闭限停时行为与阶段 6 一致 ✓。
 
 ## 6. 第 4 步：回归门禁
 

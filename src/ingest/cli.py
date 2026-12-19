@@ -427,6 +427,45 @@ def _cmd_task(args) -> None:
                 delta["output_tokens"] = args.output_tokens
             print(json.dumps(store.update(tid, **delta),
                              ensure_ascii=False, indent=2))
+        elif args.task_check_stop:
+            tid = _task_id(args)
+            if not tid:
+                raise SystemExit(
+                    "--task-check-stop requires --task-id or --task-state")
+            out = store.check_stop(tid)
+            print(json.dumps(out, ensure_ascii=False, indent=2))
+            if out["stopped"]:
+                # Distinct exit for harness loop controllers: the task
+                # stops gracefully here; summary is in the JSON above.
+                raise SystemExit(3)
+        elif args.task_resume:
+            # H4: human out-of-band only. This CLI flag is the resume
+            # path; there is no MCP task_resume tool and the SKILL tool
+            # list does not mention it, so the model cannot self-resume.
+            tid = _task_id(args)
+            if not tid:
+                raise SystemExit(
+                    "--task-resume requires --task-id or --task-state")
+            out = store.resume(
+                tid, by=args.resume_by, reason=args.resume_reason,
+                grant_rounds=args.grant_rounds or 0,
+                grant_tokens=args.grant_tokens or 0,
+                grant_no_progress_rounds=(
+                    args.grant_no_progress_rounds or 0),
+                grant_sim_timeouts=args.grant_sim_timeouts or 0)
+            print(json.dumps(out, ensure_ascii=False, indent=2))
+        elif args.task_harness_total is not None:
+            # M1: harness loop writes its cumulative token total here
+            # (CLI only, not an MCP tool); pack accounting JSONL is
+            # audit-only and never substitutes for this ledger.
+            tid = _task_id(args)
+            if not tid:
+                raise SystemExit(
+                    "--task-harness-total requires --task-id or "
+                    "--task-state")
+            state = store.write_harness_total(
+                tid, args.task_harness_total, by=args.resume_by or "harness")
+            print(json.dumps(state, ensure_ascii=False, indent=2))
         elif args.task_get:
             tid = _task_id(args)
             if not tid:
@@ -605,12 +644,21 @@ def main() -> None:
              "capped/clamped, log truncation, by day) and exit; optional "
              "PATH overrides VERIF_ACCOUNTING_PATH / the default file",
     )
-    parser.add_argument("--task-create", action="store_true", help="Create a stage 6 task state (data/tasks/, observe-only accounting)")
+    parser.add_argument("--task-create", action="store_true", help="Create a task state (data/tasks/; A5 stop enforcement on by default)")
     parser.add_argument("--task-get", action="store_true", help="Print one task state with usage markers")
     parser.add_argument("--task-list", action="store_true", help="List task states")
     parser.add_argument("--task-update", action="store_true", help="Apply a structured delta to a task (status/next-step/tried/rejected/result/signature)")
     parser.add_argument("--task-archive", action="store_true", help="Archive a done task into verification memory (needs --path/--start-line/--end-line citation)")
-    parser.add_argument("--task-id", type=str, default="", help="Task id (with --pack: record this pack as one task round; observe-only)")
+    parser.add_argument("--task-check-stop", action="store_true", help="Judge the A5 stop limits at a round boundary (JSON; exit 0 continue, 3 stop with summary)")
+    parser.add_argument("--task-resume", action="store_true", help="Human-only resume: grant extra quota (needs --resume-by/--resume-reason and a --grant-*; never resets signature counts; no MCP equivalent)")
+    parser.add_argument("--resume-by", type=str, default="", help="Resume initiator recorded in task state (with --task-resume; also ledger writer name)")
+    parser.add_argument("--resume-reason", type=str, default="", help="Resume reason recorded in task state (with --task-resume)")
+    parser.add_argument("--grant-rounds", type=int, default=None, help="Extra rounds granted by --task-resume")
+    parser.add_argument("--grant-tokens", type=int, default=None, help="Extra harness total tokens granted by --task-resume")
+    parser.add_argument("--grant-no-progress-rounds", type=int, default=None, help="Extra same-signature rounds granted by --task-resume (count itself is not reset)")
+    parser.add_argument("--grant-sim-timeouts", type=int, default=None, help="Extra consecutive sim timeouts granted by --task-resume")
+    parser.add_argument("--task-harness-total", type=int, default=None, metavar="TOKENS", help="Write the harness cumulative token total into task state (M1 ledger; CLI only)")
+    parser.add_argument("--task-id", type=str, default="", help="Task id (with --pack: record this pack as one task round; a stopped task refuses)")
     parser.add_argument("--task-state", type=Path, default=None, help="Task state file path data/tasks/<task_id>.json (alternative to --task-id)")
     parser.add_argument("--tasks-dir", type=Path, default=None, help="Task state directory (default data/tasks/ or VERIF_TASKS_DIR)")
     parser.add_argument("--task-goal", type=str, default="", help="Task goal for --task-create")
@@ -647,7 +695,8 @@ def main() -> None:
         return
 
     task_cmds = (args.task_create, args.task_get, args.task_list,
-                 args.task_update, args.task_archive)
+                 args.task_update, args.task_archive, args.task_check_stop,
+                 args.task_resume, args.task_harness_total is not None)
     if sum(bool(flag) for flag in task_cmds) > 1:
         parser.error("choose only one task command")
     if any(task_cmds):
