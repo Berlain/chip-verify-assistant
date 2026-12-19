@@ -18,13 +18,14 @@ jobs:
           python-version: "3.12"
       - name: Install test dependencies
         run: python -m pip install beautifulsoup4 cocotb
-      - name: Install EDA tools (opensim + simrun real-tool tests)
+      - name: Install EDA tools (opensim, simrun, gen gate)
         run: |
           sudo apt-get update
-          sudo apt-get install -y verilator iverilog
+          sudo apt-get install -y verilator iverilog yosys build-essential
           verilator --version
           iverilog -V | head -1
-      - name: Run core unit tests (incl. opensim + simrun real-tool tests)
+          yosys -V
+      - name: Run unit tests (incl. opensim, simrun, gen)
         env:
           PYTHONPATH: src
         run: >
@@ -35,6 +36,11 @@ jobs:
           tests.test_budget_tiers
           tests.test_dsh_ndjson_bridge
           tests.test_failure_class
+          tests.test_gen_evalset
+          tests.test_gen_loop
+          tests.test_gen_pipeline
+          tests.test_gen_stepbudget
+          tests.test_gen_strategy
           tests.test_html_ingest
           tests.test_log_bucket
           tests.test_log_ingest
@@ -52,7 +58,7 @@ jobs:
           tests.test_patchstack
           tests.test_question_set
           -v
-      - name: MCP smoke test (documented in README)
+      - name: MCP smoke test
         env:
           PYTHONPATH: src
         run: python -m verif_mcp.smoke
