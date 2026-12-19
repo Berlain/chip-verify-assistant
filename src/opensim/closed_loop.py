@@ -16,6 +16,7 @@ never reported as a model success.
 from __future__ import annotations
 
 import json
+import warnings
 import shutil
 from dataclasses import asdict, dataclass, field
 from datetime import datetime, timezone
@@ -38,6 +39,14 @@ from .patchutil import PatchApplyResult, apply_model_patch
 from .paths import dut_path, repo_root
 from .regress import run_regress
 from .run import OpensimError, SimResult, run_test
+
+# D3/M7: frozen historical prototype. The live debug loop is
+# harness + chip-verify MCP (sim_run/task state/stop enforcement);
+# this module stays only so its tests keep pinning old behaviour.
+warnings.warn(
+    "opensim.closed_loop is a frozen historical prototype (D3/M7); "
+    "use the harness + MCP debug loop instead",
+    DeprecationWarning, stacklevel=2)
 
 # Natural compare typo used only in the working copy (golden DUT is untouched).
 _GOLDEN_COMPARE = "addr_match  = (shreg[7:1] == expect_addr);"

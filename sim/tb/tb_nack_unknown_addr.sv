@@ -1,6 +1,8 @@
 `timescale 1ns / 1ps
 // Unknown address 7'h13 must be NACKed (sda_oe stays 0).
 module tb_nack_unknown_addr;
+  integer simrun_checks = 0;
+  integer simrun_errors = 0;
   logic clk, rst_n, scl_i, sda_i, sda_oe, stretch_o, timeout_o, busy_o, ack_ok_o;
   logic [7:0] last_byte_o;
   logic acked;
@@ -34,18 +36,18 @@ module tb_nack_unknown_addr;
     $display("[OPENSIM] INFO @ %0t: ACK slot sda_oe=%0d", $time, acked);
     if (acked) begin
       $display("[OPENSIM] ERROR @ %0t: expected NACK for addr 0x13, got ACK", $time);
-      $display("[OPENSIM] FAIL test_nack_unknown_addr");
+      simrun_errors = simrun_errors + 1; $display("[OPENSIM] FAIL test_nack_unknown_addr");
       #20 $finish;
     end
     i2c_stop();
-    $display("[OPENSIM] PASS test_nack_unknown_addr");
+    simrun_checks = simrun_checks + 1; $display("[OPENSIM] PASS test_nack_unknown_addr");
     #20 $finish;
   end
 
   initial begin
     #100000;
     $display("[OPENSIM] ERROR @ %0t: timeout, test did not finish", $time);
-    $display("[OPENSIM] FAIL test_nack_unknown_addr");
+    simrun_errors = simrun_errors + 1; $display("[OPENSIM] FAIL test_nack_unknown_addr");
     $finish;
   end
 endmodule

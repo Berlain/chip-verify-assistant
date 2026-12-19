@@ -157,3 +157,8 @@ PYTHONPATH=src python3 -m unittest tests.test_opensim tests.test_opensim_loop te
 | `closed-loop` 把四条工作流串成一次云端替身调用（默认仍是历史 `qwen3.8-27b`，不得结转为 `qwen4-35b-A3B`） | 替代线 A 离线验收，或证明与 VCS/Verdi 兼容 |
 
 Icarus Verilog 和 GTKWave 没有安装；若只想人工看波，可以自行加装 GTKWave，不是本原型的依赖。
+
+
+## M7 迁移（simrun）
+
+四条金测试已注册为 `configs/regress.toml` 的 `i2c_lite` case（test_id 与原测试名一致），TB 暴露 `simrun_checks`/`simrun_errors` 计数器，判定走 simrun nonce 三方一致；`regress` 默认经 simrun 执行（DUT override / trace 仍走旧直连路径）。`closed-loop` 为冻结历史原型（D3），import 时发 `DeprecationWarning`，新闭环走 harness + MCP `sim_run`。patch 原子性（M5）由 `src/simrun/patchstack.py` 提供：干净基线 + 已接受 patch stack 重建，候选失败整轮丢弃，pass 后入栈留档。

@@ -2,6 +2,8 @@
 // When STRETCH_CYCLES exceeds TIMEOUT_CYCLES, timeout_o must rise
 // and stretch must eventually release.
 module tb_stretch_timeout;
+  integer simrun_checks = 0;
+  integer simrun_errors = 0;
   logic clk, rst_n, scl_i, sda_i, sda_oe, stretch_o, timeout_o, busy_o, ack_ok_o;
   logic [7:0] last_byte_o;
   logic acked;
@@ -33,7 +35,7 @@ module tb_stretch_timeout;
     i2c_sample_ack(acked);
     if (!acked) begin
       $display("[OPENSIM] ERROR @ %0t: expected ACK before stretch timeout check", $time);
-      $display("[OPENSIM] FAIL test_stretch_timeout");
+      simrun_errors = simrun_errors + 1; $display("[OPENSIM] FAIL test_stretch_timeout");
       #20 $finish;
     end
     seen_timeout = 1'b0;
@@ -45,23 +47,23 @@ module tb_stretch_timeout;
              $time, seen_timeout, stretch_o);
     if (!seen_timeout) begin
       $display("[OPENSIM] ERROR @ %0t: timeout_o never asserted (STRETCH=20 TIMEOUT=8)", $time);
-      $display("[OPENSIM] FAIL test_stretch_timeout");
+      simrun_errors = simrun_errors + 1; $display("[OPENSIM] FAIL test_stretch_timeout");
       #20 $finish;
     end
     if (stretch_o) begin
       $display("[OPENSIM] ERROR @ %0t: stretch_o still high after timeout release", $time);
-      $display("[OPENSIM] FAIL test_stretch_timeout");
+      simrun_errors = simrun_errors + 1; $display("[OPENSIM] FAIL test_stretch_timeout");
       #20 $finish;
     end
     i2c_stop();
-    $display("[OPENSIM] PASS test_stretch_timeout");
+    simrun_checks = simrun_checks + 1; $display("[OPENSIM] PASS test_stretch_timeout");
     #20 $finish;
   end
 
   initial begin
     #100000;
     $display("[OPENSIM] ERROR @ %0t: timeout, test did not finish", $time);
-    $display("[OPENSIM] FAIL test_stretch_timeout");
+    simrun_errors = simrun_errors + 1; $display("[OPENSIM] FAIL test_stretch_timeout");
     $finish;
   end
 endmodule

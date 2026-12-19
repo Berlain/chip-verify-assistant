@@ -1,5 +1,6 @@
 """Simulation runner (debug-loop design section 3, step A1)."""
 
+from .patchstack import PatchEntry, PatchError, PatchStack
 from .registry import (
     RegisteredTest,
     SimError,
@@ -32,6 +33,9 @@ __all__ = [
     "find_registry_path",
     "load_and_run",
     "load_registry",
+    "PatchEntry",
+    "PatchError",
+    "PatchStack",
     "resolve_request",
     "run_sim",
     "sanitize_log_text",

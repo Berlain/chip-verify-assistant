@@ -224,3 +224,36 @@ def run_test(
         build_dir=build / top,
         error_line=error_line,
     )
+
+
+def run_test_simrun(test: str, *, root: Path | None = None,
+                    task_id: str | None = None,
+                    timeout: int = 60) -> SimResult:
+    """M7 migration: run a golden opensim test through simrun.
+
+    Same DUT/TB and [OPENSIM] log lines, but execution goes through
+    the registered i2c_lite case (configs/regress.toml): isolated
+    work copy, nonce three-way verdict, failure signature and task
+    accounting/stop discipline when task_id is given. The legacy
+    direct-Verilator path (run_test) remains for DUT overrides used
+    by autofix/closed-loop prototypes.
+    """
+    root = root or repo_root()
+    from simrun import SimRequest, find_registry_path, load_and_run
+    from ingest.tasks import TaskStore
+
+    name = test if test.startswith("test_") else f"test_{test}"
+    result = load_and_run(
+        SimRequest(case_id="i2c_lite", test_id=name,
+                   timeout_s=float(timeout), task_id=task_id),
+        root=root, registry_path=find_registry_path(root),
+        work_root=root / "data" / "simrun",
+        task_store=TaskStore(root / "data" / "tasks") if task_id else None)
+    log_path = root / result.log_path
+    log_text = log_path.read_text(encoding="utf-8", errors="replace") \
+        if log_path.is_file() else result.log_excerpt
+    _passed, fail_time, error_line = parse_log(log_text)
+    return SimResult(
+        test=name, passed=result.status == "pass", log_path=log_path,
+        log_text=log_text, fail_time=fail_time,
+        returncode=result.exit_code or 0, error_line=error_line)
