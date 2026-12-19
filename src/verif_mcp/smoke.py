@@ -134,7 +134,7 @@ def run() -> int:
             listed = _rpc(proc, "tools/list", {}, req_id=2)
             names = [t["name"] for t in (listed.get("result") or {}).get("tools") or []]
             expected = {"search_chunks", "pack_context", "pack_context_stepwise", "memory_search", "memory_write", "memory_list", "memory_ingest_log", "get_budget", "task_create", "task_get", "task_list", "task_update", "task_check_stop", "task_archive",
-                       "sim_doctor", "sim_run"}
+                       "sim_doctor", "sim_run", "gen_spec_check", "gen_gate", "gen_register"}
             missing = expected - set(names)
             if missing:
                 raise SmokeError(f"tools/list missing {missing}; got {names}")
@@ -444,6 +444,26 @@ def run() -> int:
                 raise SmokeError(f"sim_run verdict wrong: {raw}")
             print(f"sim_run ok: counter/icarus_smoke status={sim.get('status')}")
 
+
+            # B1 generation pipeline: spec check, static gate, and the
+            # H1 rule that a generated TB cannot be the verdict.
+            spec, err, raw = _call_tool(
+                proc, "gen_spec_check", {"spec_id": "counter_v1"}, 25)
+            if err or spec.get("status") != "ok":
+                raise SmokeError(f"gen_spec_check failed: {raw}")
+            gate, err, raw = _call_tool(
+                proc, "gen_gate", {"spec_id": "counter_v1"}, 26)
+            if err or gate.get("status") not in ("static_pass", "error"):
+                raise SmokeError(f"gen_gate failed: {raw}")
+            _, err, raw = _call_tool(
+                proc, "gen_register",
+                {"spec_id": "counter_v1", "verdict_source": "gold_tb",
+                 "verdict_tb_id": "counter_tb"}, 27)
+            if not err or "generated TB" not in raw:
+                raise SmokeError(
+                    f"generated TB as verdict should be refused: {raw}")
+            print(f"gen tools ok: spec ok, gate {gate.get('status')}, "
+                  "generated-TB verdict refused (H1)")
             print("\nSMOKE TEST PASSED")
             return 0
         finally:

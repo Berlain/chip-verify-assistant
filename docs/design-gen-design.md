@@ -1,7 +1,7 @@
 # 芯片设计生成设计稿（方向 B）
 
 状态：设计稿，经 DeepSeek（dsh + deepseek-v4.1-flash）审查，艾伦 2026-12-19
-选定吸收高 7、E1–E8 按推荐；中 8/低 6 列第 11 节待办，未吸收。未实施。
+选定吸收高 7、E1–E8 按推荐；中 8/低 6 列第 11 节待办，未吸收。B1 管线骨架已实施（规格校验、产物白名单/扫描、门禁链、gen_* MCP/CLI）；B2 未实施。
 基线：仓库 main `1a9cbfc`（方向 A 收口：预算分档阶段 1–6、simrun、
 注入 bug 题集、A5 停止执行、M5 patch 原子性、opensim 迁移、
 claim_check 过滤、i2c_lite 注册修复、CI 22 模块 + MCP smoke 门禁）。

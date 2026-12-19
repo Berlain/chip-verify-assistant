@@ -212,3 +212,10 @@ Do not paste the full retrieved_text or memory_text.
 ```
 
 注意：部分 DeepSeek Harness 版本的 `--json` 会把 `tool_result` 截断在约 8192 字符；DSH 的 `inputTokens` 与打包器的 32K 预算不是同一套计数，不要混用。stdio 帧格对不上时，按 [docs/dsh-deploy.md](../../../docs/dsh-deploy.md) 走 NDJSON 桥接，不要改 MCP 服务器本身。
+
+## 设计生成管线（方向 B B1）
+
+- 规格只选 `spec_id`（`specs/<spec_id>.md` 注册），先 `gen_spec_check` 校验；产物只落 `gen/<spec_id>/{rtl,tb,assert}/` 白名单路径，行数上限 RTL 400/TB 600/断言 200。
+- 生成后调 `gen_gate` 跑门禁链（白名单→扫描→接口对齐→lint→综合）；无判定来源时结果只是 `static_pass`，不要报成通过。
+- 判定必须带 `verdict_source` + 注册的 `verdict_tb_id`（`configs/verdict_tbs.toml`）；生成的 TB 永远不能作判定 TB，`degraded` 不计通过。门禁 pass 后才 `gen_register`。
+- 不要用 bash 直接跑仿真器/综合工具绕过门禁与判定契约。

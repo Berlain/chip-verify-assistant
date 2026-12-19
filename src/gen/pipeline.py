@@ -1,0 +1,576 @@
+"""Direction B B1: design-generation pipeline skeleton.
+
+Deterministic only -- this module never calls a model. It validates a
+structured spec, checks generated artifacts against a positive
+whitelist, scans untrusted artifacts before any tool sees them, runs
+the static gate chain (path -> scan -> interface -> lint -> synth ->
+simrun verdict), and registers a passing artifact as a simrun case
+with an explicit verdict source (design-gen-design.md section 3).
+
+Verdict independence (H1): the verdict testbench must come from the
+registered verdict-TB registry (configs/verdict_tbs.toml, human
+edited). A generated TB can never be registered as the verdict TB;
+``degraded`` registrations are recorded but never count as a pass.
+"""
+
+from __future__ import annotations
+
+import json
+import os
+import re
+import shutil
+import subprocess
+import tempfile
+import time
+from dataclasses import dataclass, field
+from pathlib import Path
+from typing import Any
+
+try:
+    import tomllib
+except ModuleNotFoundError:  # pragma: no cover - py<3.11 site fallback
+    tomllib = None  # type: ignore[assignment]
+
+SPEC_SCHEMA_VERSION = 1
+VERDICT_SOURCES = ("gold_tb", "human_tb", "degraded")
+LINE_LIMITS = {"rtl": 400, "tb": 600, "assert": 200}
+SEMANTIC_KEYS = ("reset", "latency", "handshake", "overflow",
+                 "undefined_inputs")
+_SPEC_FIELDS = {"schema_version", "spec_id", "module", "interface",
+                "parameters", "clocking", "behavior", "constraints",
+                "semantics"}
+_ID_RE = re.compile(r"^[a-z][a-z0-9_]*$")
+_SPEC_ID_RE = re.compile(r"^[a-z][a-z0-9_]*_v[0-9]+$")
+
+# Denylists (H4/H5). Scan runs before any tool preprocessing.
+_COMMON_DENY = [
+    (re.compile(r"SIMRUN"), "verdict marker string"),
+    (re.compile(r"\bimport\s+\"DPI"), "DPI-C import"),
+    (re.compile(r"\$(system|fopen|fclose|fwrite|fdisplay|readmem[hb]|"
+                r"writemem[hb]|value\$plusargs|test\$plusargs)\b"),
+     "file/system task"),
+    (re.compile(r"`include\s+\"([^\"]+)\""), "include"),  # checked below
+]
+_RTL_DENY = [
+    (re.compile(r"\$(finish|fatal|stop)\b"), "simulation control in RTL"),
+    (re.compile(r"\b(force|release|bind|defparam)\b"),
+     "force/bind/defparam in RTL"),
+    (re.compile(r"\b\w+\.\w+\s*(?:<=|=)"), "hierarchical assignment"),
+]
+_TB_DENY = [
+    (re.compile(r"\b(force|release|bind|defparam)\b"),
+     "force/bind/defparam in generated TB"),
+]
+
+
+class GenError(ValueError):
+    """Spec/registration contract violation (caller error, exit 2)."""
+
+
+@dataclass
+class Spec:
+    spec_id: str
+    module: str
+    interface: list[dict[str, Any]]
+    parameters: dict[str, Any]
+    clocking: dict[str, Any]
+    behavior: str
+    constraints: list[str]
+    semantics: dict[str, str]
+    path: Path | None = None
+
+    def to_record(self) -> dict[str, Any]:
+        return {
+            "spec_id": self.spec_id, "module": self.module,
+            "interface": self.interface, "parameters": self.parameters,
+            "clocking": self.clocking, "constraints": self.constraints,
+            "semantics": self.semantics,
+            "behavior_chars": len(self.behavior),
+        }
+
+
+def _scalar(text: str) -> Any:
+    text = text.strip()
+    if text.startswith("{") and text.endswith("}"):
+        out: dict[str, Any] = {}
+        inner = text[1:-1].strip()
+        if inner:
+            for part in re.split(r",\s*(?=[A-Za-z_][\w]*\s*:)", inner):
+                key, _, value = part.partition(":")
+                out[key.strip()] = _scalar(value)
+        return out
+    if re.fullmatch(r"-?[0-9]+", text):
+        return int(text)
+    if text in ("true", "false"):
+        return text == "true"
+    return text.strip("'\"")
+
+
+def parse_spec_text(text: str, *, path: Path | None = None) -> Spec:
+    """Parse Markdown + machine head; reject unknown/missing fields."""
+    lines = text.splitlines()
+    if not lines or lines[0].strip() != "---":
+        raise GenError("spec: missing '---' machine head")
+    try:
+        end = next(i for i in range(1, len(lines))
+                   if lines[i].strip() == "---")
+    except StopIteration:
+        raise GenError("spec: unterminated machine head") from None
+    head, body = lines[1:end], "\n".join(lines[end + 1:]).strip()
+    raw: dict[str, Any] = {}
+    i = 0
+    while i < len(head):
+        line = head[i]
+        if not line.strip() or line.lstrip().startswith("#"):
+            i += 1
+            continue
+        if line[0] in " \t":
+            raise GenError(f"spec: unexpected indent: {line!r}")
+        key, sep, value = line.partition(":")
+        if not sep:
+            raise GenError(f"spec: bad head line: {line!r}")
+        key, value = key.strip(), value.strip()
+        if key in raw:
+            raise GenError(f"spec: duplicate field {key}")
+        if value == "|":  # block scalar
+            block = []
+            i += 1
+            while i < len(head) and (head[i].startswith("  ")
+                                     or not head[i].strip()):
+                block.append(head[i][2:] if head[i].startswith("  ")
+                             else "")
+                i += 1
+            raw[key] = "\n".join(block).strip()
+            continue
+        if value == "":  # nested list or map
+            items: list[Any] = []
+            mapping: dict[str, Any] = {}
+            i += 1
+            while i < len(head) and head[i].startswith("  "):
+                item = head[i].strip()
+                if item.startswith("- "):
+                    items.append(_scalar(item[2:]))
+                else:
+                    k, _, v = item.partition(":")
+                    mapping[k.strip()] = _scalar(v)
+                i += 1
+            raw[key] = items if items else mapping
+            continue
+        raw[key] = _scalar(value)
+        i += 1
+    unknown = set(raw) - _SPEC_FIELDS
+    if unknown:
+        raise GenError(f"spec: unknown field(s) {sorted(unknown)} "
+                       f"(schema v{SPEC_SCHEMA_VERSION})")
+    if int(raw.get("schema_version", SPEC_SCHEMA_VERSION)) \
+            != SPEC_SCHEMA_VERSION:
+        raise GenError("spec: unsupported schema_version "
+                       f"{raw.get('schema_version')!r}")
+    for required in ("spec_id", "module", "interface", "clocking",
+                     "semantics"):
+        if required not in raw:
+            raise GenError(f"spec: missing required field {required}")
+    spec_id, module = str(raw["spec_id"]), str(raw["module"])
+    if not _SPEC_ID_RE.match(spec_id):
+        raise GenError(f"spec: spec_id {spec_id!r} must be "
+                       "<name>_v<version>")
+    if not _ID_RE.match(module):
+        raise GenError(f"spec: bad module name {module!r}")
+    interface = raw["interface"]
+    if not isinstance(interface, list) or not interface:
+        raise GenError("spec: interface must be a non-empty port list")
+    seen: set[str] = set()
+    for port in interface:
+        if not isinstance(port, dict) or set(port) - {
+                "name", "dir", "width", "clock_domain"}:
+            raise GenError(f"spec: bad interface entry {port!r}")
+        name = str(port.get("name", ""))
+        if not _ID_RE.match(name) or name in seen:
+            raise GenError(f"spec: bad/duplicate port {name!r}")
+        seen.add(name)
+        if port.get("dir") not in ("in", "out", "inout"):
+            raise GenError(f"spec: port {name} dir must be in/out/inout")
+        width = port.get("width", 1)
+        if not (isinstance(width, int) and width > 0) and not (
+                isinstance(width, str) and width):
+            raise GenError(f"spec: port {name} bad width {width!r}")
+        port.setdefault("width", 1)
+    clocking = raw["clocking"]
+    if not isinstance(clocking, dict) or not clocking.get("clk") \
+            or not clocking.get("reset"):
+        raise GenError("spec: clocking needs clk and reset semantics")
+    semantics = raw["semantics"]
+    if not isinstance(semantics, dict):
+        raise GenError("spec: semantics must be a map")
+    missing = [k for k in SEMANTIC_KEYS
+               if not str(semantics.get(k, "")).strip()]
+    if missing:
+        raise GenError("spec: semantics missing explicit declaration "
+                       f"for {missing} (H7 checklist)")
+    behavior = str(raw.get("behavior", "")).strip() or body
+    if not behavior:
+        raise GenError("spec: behavior text is empty")
+    constraints = raw.get("constraints") or []
+    if not isinstance(constraints, list) or not all(
+            isinstance(c, str) for c in constraints):
+        raise GenError("spec: constraints must be a list of strings")
+    parameters = raw.get("parameters") or {}
+    if not isinstance(parameters, dict):
+        raise GenError("spec: parameters must be a map")
+    return Spec(spec_id=spec_id, module=module, interface=interface,
+                parameters=parameters, clocking=clocking,
+                behavior=behavior, constraints=constraints,
+                semantics={k: str(v) for k, v in semantics.items()},
+                path=path)
+
+
+def spec_path(root: Path, spec_id: str) -> Path:
+    if not _SPEC_ID_RE.match(spec_id or ""):
+        raise GenError(f"bad spec_id {spec_id!r}")
+    return root / "specs" / f"{spec_id}.md"
+
+
+def load_spec(root: Path, spec_id: str) -> Spec:
+    path = spec_path(root, spec_id)
+    if not path.is_file():
+        raise GenError(f"unregistered spec_id {spec_id!r} "
+                       f"(expected specs/{spec_id}.md)")
+    spec = parse_spec_text(path.read_text(encoding="utf-8"), path=path)
+    if spec.spec_id != spec_id:
+        raise GenError(f"spec file declares {spec.spec_id!r}, "
+                       f"registered as {spec_id!r}")
+    return spec
+
+
+def artifact_paths(root: Path, spec: Spec) -> dict[str, Path]:
+    base = root / "gen" / spec.spec_id
+    return {
+        "rtl": base / "rtl" / f"{spec.module}.sv",
+        "tb": base / "tb" / f"{spec.module}_tb.sv",
+        "assert": base / "assert" / f"{spec.module}_sva.sv",
+    }
+
+
+@dataclass
+class Stage:
+    name: str
+    status: str  # pass | fail | error | skipped
+    detail: str = ""
+    data: dict[str, Any] = field(default_factory=dict)
+
+
+def _stage_record(stages: list[Stage]) -> list[dict[str, Any]]:
+    return [{"stage": s.name, "status": s.status, "detail": s.detail,
+             **({"data": s.data} if s.data else {})} for s in stages]
+
+
+def _check_whitelist(root: Path, spec: Spec) -> Stage:
+    paths = artifact_paths(root, spec)
+    base = (root / "gen" / spec.spec_id)
+    problems: list[str] = []
+    if not paths["rtl"].is_file():
+        problems.append(f"missing RTL artifact {paths['rtl'].name}")
+    if base.is_dir():
+        allowed = {p.resolve() for p in paths.values()}
+        for found in sorted(base.rglob("*")):
+            if found.is_symlink():
+                problems.append(f"symlink not allowed: {found.name}")
+            elif found.is_file() and found.resolve() not in allowed:
+                problems.append(
+                    f"non-whitelisted artifact: "
+                    f"{found.relative_to(base)}")
+    for kind, path in paths.items():
+        if path.is_file():
+            count = len(path.read_text(encoding="utf-8",
+                                       errors="replace").splitlines())
+            if count > LINE_LIMITS[kind]:
+                problems.append(
+                    f"{kind} {count} lines exceeds limit "
+                    f"{LINE_LIMITS[kind]} (E2)")
+    if problems:
+        return Stage("whitelist", "fail", "; ".join(problems))
+    return Stage("whitelist", "pass",
+                 "artifacts within positive whitelist and line limits")
+
+
+def _scan_artifacts(root: Path, spec: Spec) -> Stage:
+    problems: list[str] = []
+    for kind, path in artifact_paths(root, spec).items():
+        if not path.is_file():
+            continue
+        text = path.read_text(encoding="utf-8", errors="replace")
+        deny = _COMMON_DENY + (_RTL_DENY if kind == "rtl" else _TB_DENY)
+        for pattern, label in deny:
+            for match in pattern.finditer(text):
+                if label == "include":
+                    inc = match.group(1)
+                    if "/" in inc or "\\" in inc or ".." in inc:
+                        problems.append(
+                            f"{path.name}: include escapes artifact "
+                            f"dir: {inc!r}")
+                    continue
+                problems.append(f"{path.name}: {label}")
+                break
+    if problems:
+        return Stage("scan", "fail", "; ".join(sorted(set(problems))))
+    return Stage("scan", "pass", "no denied constructs")
+
+
+def _run_tool(cmd: list[str], *, cwd: Path, timeout_s: float,
+              env: dict[str, str]) -> tuple[int | None, str]:
+    """Isolated tool run: own temp cwd, timeout, capped output, no net
+    env passthrough beyond PATH/HOME."""
+    try:
+        proc = subprocess.run(cmd, cwd=cwd, env=env, timeout=timeout_s,
+                              capture_output=True, text=True)
+        out = (proc.stdout + proc.stderr)[-8000:]
+        return proc.returncode, out
+    except subprocess.TimeoutExpired:
+        return None, f"timeout after {timeout_s}s"
+    except OSError as exc:
+        return None, f"tool unavailable: {exc}"
+
+
+def _tool_env() -> dict[str, str]:
+    return {"PATH": os.environ.get("PATH", ""), "HOME": str(Path.home()),
+            "LC_ALL": "C"}
+
+
+def _interface_stage(root: Path, spec: Spec, timeout_s: float) -> Stage:
+    """Elaborate with Yosys and compare port JSON to the spec table."""
+    rtl = artifact_paths(root, spec)["rtl"]
+    if shutil.which("yosys") is None:
+        return Stage("interface", "error", "yosys not available")
+    with tempfile.TemporaryDirectory(prefix="gen-iface-") as tmp:
+        script = (f"read_verilog -sv {rtl}; "
+                  f"hierarchy -check -top {spec.module}; proc; "
+                  f"write_json {tmp}/ports.json")
+        code, out = _run_tool(["yosys", "-q", "-p", script],
+                              cwd=Path(tmp), timeout_s=timeout_s,
+                              env=_tool_env())
+        if code != 0:
+            return Stage("interface", "fail",
+                         f"elaboration failed: {out[-500:]}")
+        data = json.loads(Path(tmp, "ports.json").read_text())
+    module = (data.get("modules") or {}).get(spec.module)
+    if module is None:
+        return Stage("interface", "fail",
+                     f"module {spec.module} not found after elaboration")
+    actual = {name: (p.get("direction"), len(p.get("bits") or []))
+              for name, p in (module.get("ports") or {}).items()}
+    problems = []
+    for port in spec.interface:
+        name = port["name"]
+        if name not in actual:
+            problems.append(f"missing port {name}")
+            continue
+        direction, width = actual[name]
+        want_dir = {"in": "input", "out": "output",
+                    "inout": "inout"}[port["dir"]]
+        if direction != want_dir:
+            problems.append(f"port {name} dir {direction} != {want_dir}")
+        if isinstance(port["width"], int) and width != port["width"]:
+            problems.append(
+                f"port {name} width {width} != {port['width']}")
+    extra = set(actual) - {p["name"] for p in spec.interface}
+    if extra:
+        problems.append(f"extra ports {sorted(extra)}")
+    if problems:
+        return Stage("interface", "fail", "; ".join(problems))
+    return Stage("interface", "pass", "ports match spec interface table",
+                 {"ports": {k: {"dir": v[0], "width": v[1]}
+                            for k, v in sorted(actual.items())}})
+
+
+def _lint_stage(root: Path, spec: Spec, timeout_s: float) -> Stage:
+    rtl = artifact_paths(root, spec)["rtl"]
+    if shutil.which("verilator") is None:
+        return Stage("lint", "error", "verilator not available")
+    with tempfile.TemporaryDirectory(prefix="gen-lint-") as tmp:
+        code, out = _run_tool(
+            ["verilator", "--lint-only", "-Wall", "--top-module",
+             spec.module, str(rtl)],
+            cwd=Path(tmp), timeout_s=timeout_s, env=_tool_env())
+    warnings = [ln for ln in out.splitlines() if "%Warning" in ln]
+    if code is None:
+        return Stage("lint", "error", out)
+    if code != 0:
+        return Stage("lint", "fail", out[-800:],
+                     {"warnings": warnings[:20]})
+    return Stage("lint", "pass", f"{len(warnings)} warning(s) recorded",
+                 {"warnings": warnings[:20]})
+
+
+def _synth_stage(root: Path, spec: Spec, timeout_s: float) -> Stage:
+    rtl = artifact_paths(root, spec)["rtl"]
+    if shutil.which("yosys") is None:
+        return Stage("synth", "error", "yosys not available")
+    with tempfile.TemporaryDirectory(prefix="gen-synth-") as tmp:
+        script = (f"read_verilog -sv {rtl}; "
+                  f"synth -top {spec.module}; stat")
+        code, out = _run_tool(["yosys", "-p", script], cwd=Path(tmp),
+                              timeout_s=timeout_s, env=_tool_env())
+    if code is None:
+        return Stage("synth", "error", out)
+    if code != 0:
+        return Stage("synth", "fail", out[-800:])
+    if "no_latches" in spec.constraints and re.search(
+            r"\$dlatch|inferred latch", out, re.IGNORECASE):
+        return Stage("synth", "fail",
+                     "latch inferred but spec constraint no_latches")
+    cells = re.search(r"Number of cells:\s+([0-9]+)", out)
+    return Stage("synth", "pass", "synthesizable (Yosys generic)",
+                 {"cells": int(cells.group(1)) if cells else None})
+
+
+def load_verdict_registry(root: Path) -> dict[str, dict[str, Any]]:
+    path = root / "configs" / "verdict_tbs.toml"
+    if not path.is_file():
+        return {}
+    if tomllib is None:
+        raise GenError("verdict registry needs Python 3.11+ tomllib")
+    data = tomllib.loads(path.read_text(encoding="utf-8"))
+    return dict(data.get("verdict_tbs") or {})
+
+
+def _validate_verdict(root: Path, spec: Spec, verdict_source: str,
+                      verdict_tb_id: str) -> dict[str, Any]:
+    if verdict_source not in VERDICT_SOURCES:
+        raise GenError(f"verdict_source must be one of "
+                       f"{VERDICT_SOURCES}, got {verdict_source!r}")
+    if not verdict_tb_id:
+        raise GenError("verdict_tb_id is required (H1)")
+    generated = {f"{spec.module}_tb", spec.spec_id,
+                 f"gen/{spec.spec_id}"}
+    if verdict_tb_id in generated or verdict_tb_id.startswith("gen/"):
+        raise GenError(
+            "generated TB cannot be registered as verdict TB (H1); "
+            "verdict must come from configs/verdict_tbs.toml")
+    entry = load_verdict_registry(root).get(verdict_tb_id)
+    if entry is None:
+        raise GenError(f"unregistered verdict_tb_id {verdict_tb_id!r} "
+                       "(register it in configs/verdict_tbs.toml)")
+    for required in ("source", "top", "test"):
+        if not entry.get(required):
+            raise GenError(f"verdict_tb {verdict_tb_id} missing "
+                           f"{required}")
+    if entry.get("source_kind") == "generated":
+        raise GenError("verdict_tb source_kind=generated is refused (H1)")
+    return entry
+
+
+def _write_registry(root: Path, spec: Spec, verdict_tb_id: str,
+                    entry: dict[str, Any]) -> Path:
+    """Deterministic dynamic registration + audit record (H2 extension)."""
+    rtl_rel = f"gen/{spec.spec_id}/rtl/{spec.module}.sv"
+    out_dir = root / "data" / "gen"
+    out_dir.mkdir(parents=True, exist_ok=True)
+    registry = out_dir / f"{spec.spec_id}.regress.toml"
+    tool = entry.get("tool", "icarus")
+    registry.write_text(
+        "# Generated by gen_register (deterministic); do not hand-edit.\n"
+        f"[cases.{spec.spec_id}]\n"
+        f"description = \"generated {spec.module} from {spec.spec_id}\"\n"
+        f"sources = [\"{rtl_rel}\", \"{entry['source']}\"]\n\n"
+        f"[cases.{spec.spec_id}.tests.verdict]\n"
+        f"tool = \"{tool}\"\n"
+        f"top = \"{entry['top']}\"\n"
+        f"test = \"{entry['test']}\"\n"
+        "timeout_cap_s = 120\n"
+        "log_policy = \"raw\"\n", encoding="utf-8")
+    return registry
+
+
+def gen_gate(root: Path, spec_id: str, *, verdict_source: str | None = None,
+             verdict_tb_id: str | None = None,
+             timeout_s: float = 60.0) -> dict[str, Any]:
+    """Run the B1 gate chain; sim verdict only with a verdict source."""
+    spec = load_spec(root, spec_id)
+    stages: list[Stage] = []
+    for stage in (_check_whitelist(root, spec),
+                  _scan_artifacts(root, spec)):
+        stages.append(stage)
+        if stage.status != "pass":
+            return _gate_record(spec, stages)
+    for fn in (_interface_stage, _lint_stage, _synth_stage):
+        stage = fn(root, spec, timeout_s)
+        stages.append(stage)
+        if stage.status != "pass":
+            return _gate_record(spec, stages)
+    if verdict_source is None and verdict_tb_id is None:
+        stages.append(Stage("sim", "skipped",
+                            "no verdict_source supplied; static gate "
+                            "only, not a pass verdict"))
+        return _gate_record(spec, stages)
+    entry = _validate_verdict(root, spec, verdict_source or "",
+                              verdict_tb_id or "")
+    registry = _write_registry(root, spec, verdict_tb_id or "", entry)
+    from simrun import SimRequest, load_and_run
+    result = load_and_run(
+        SimRequest(case_id=spec.spec_id, test_id="verdict"),
+        root=root, registry_path=registry,
+        work_root=root / "data" / "simrun")
+    status = "pass" if result.status == "pass" else (
+        "error" if result.status in ("error", "tool_missing") else "fail")
+    stages.append(Stage("sim", status,
+                        f"simrun verdict {result.status} via "
+                        f"{verdict_source}/{verdict_tb_id}",
+                        {"sim": result.to_record(),
+                         "verdict_source": verdict_source,
+                         "verdict_tb_id": verdict_tb_id,
+                         "counts_as_pass": bool(
+                             result.status == "pass"
+                             and verdict_source != "degraded")}))
+    return _gate_record(spec, stages)
+
+
+def _gate_record(spec: Spec, stages: list[Stage]) -> dict[str, Any]:
+    failed = next((s for s in stages if s.status == "fail"), None)
+    errored = next((s for s in stages if s.status == "error"), None)
+    sim = next((s for s in stages if s.name == "sim"), None)
+    if failed:
+        status = "fail"
+    elif errored:
+        status = "error"
+    elif sim and sim.status == "pass":
+        status = "pass"
+    else:
+        status = "static_pass"
+    signature = None
+    if failed or errored:
+        bad = failed or errored
+        signature = (f"sigv1:gen_gate:{bad.status}:{spec.spec_id}:"
+                     f"{bad.name}")
+    return {"spec_id": spec.spec_id, "module": spec.module,
+            "status": status, "stages": _stage_record(stages),
+            "signature": signature,
+            "counts_as_pass": bool(status == "pass" and sim
+                                   and sim.data.get("counts_as_pass"))}
+
+
+def gen_register(root: Path, spec_id: str, *, verdict_source: str,
+                 verdict_tb_id: str) -> dict[str, Any]:
+    """Register gate-passing artifacts; audit record under data/gen/."""
+    spec = load_spec(root, spec_id)
+    entry = _validate_verdict(root, spec, verdict_source, verdict_tb_id)
+    gate = gen_gate(root, spec_id, verdict_source=verdict_source,
+                    verdict_tb_id=verdict_tb_id)
+    if gate["status"] not in ("pass",):
+        raise GenError(
+            f"gen_register refused: gate status {gate['status']} "
+            f"(signature {gate['signature']}); fix artifacts first")
+    registry = _write_registry(root, spec, verdict_tb_id, entry)
+    audit = {
+        "spec_id": spec_id, "module": spec.module,
+        "verdict_source": verdict_source, "verdict_tb_id": verdict_tb_id,
+        "registry": str(registry.relative_to(root)),
+        "case_id": spec_id, "test_id": "verdict",
+        "counts_as_pass": gate["counts_as_pass"],
+        "registered_at": time.strftime("%Y-%m-%dT%H:%M:%S%z"),
+        "gate_status": gate["status"],
+    }
+    audit_path = root / "data" / "gen" / f"{spec_id}.registration.json"
+    audit_path.write_text(json.dumps(audit, ensure_ascii=False,
+                                     indent=2), encoding="utf-8")
+    audit["audit"] = str(audit_path.relative_to(root))
+    return audit

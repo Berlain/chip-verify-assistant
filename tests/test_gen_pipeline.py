@@ -1,0 +1,122 @@
+"""B1 generation pipeline tests (design-gen-design.md section 3/8)."""
+import os
+import shutil
+import sys
+import tempfile
+import unittest
+from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "src"))
+
+from gen import GenError, gen_gate, gen_register, parse_spec_text  # noqa: E402
+from gen.pipeline import load_spec  # noqa: E402
+
+ROOT = Path(__file__).resolve().parents[1]
+SPEC = (ROOT / "specs" / "counter_v1.md").read_text()
+
+
+def make_root(tmp: Path) -> Path:
+    (tmp / "specs").mkdir(parents=True)
+    (tmp / "specs" / "counter_v1.md").write_text(SPEC)
+    (tmp / "configs").mkdir()
+    shutil.copy(ROOT / "configs" / "verdict_tbs.toml",
+                tmp / "configs" / "verdict_tbs.toml")
+    shutil.copytree(ROOT / "gen" / "counter_v1",
+                    tmp / "gen" / "counter_v1")
+    tb = tmp / "examples" / "simrun" / "counter" / "tb"
+    tb.mkdir(parents=True)
+    shutil.copy(ROOT / "examples" / "simrun" / "counter" / "tb"
+                / "tb_counter.sv", tb / "tb_counter.sv")
+    return tmp
+
+
+class SpecTest(unittest.TestCase):
+    def test_example_spec_parses(self):
+        spec = parse_spec_text(SPEC)
+        self.assertEqual(spec.module, "counter")
+        self.assertEqual(len(spec.interface), 5)
+
+    def test_missing_semantics_rejected(self):
+        bad = SPEC.replace("  overflow:", "  spill:")
+        with self.assertRaises(GenError):
+            parse_spec_text(bad)
+
+    def test_unknown_field_rejected(self):
+        bad = SPEC.replace("module: counter",
+                           "module: counter\nsurprise: 1")
+        with self.assertRaises(GenError):
+            parse_spec_text(bad)
+
+    def test_unregistered_spec_rejected(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            with self.assertRaises(GenError):
+                load_spec(Path(tmp), "nope_v1")
+
+
+@unittest.skipUnless(shutil.which("yosys") and shutil.which("verilator")
+                     and shutil.which("iverilog"),
+                     "EDA tools required (sim_doctor check first)")
+class GateTest(unittest.TestCase):
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.root = make_root(Path(self.tmp.name))
+
+    def tearDown(self):
+        self.tmp.cleanup()
+
+    def test_static_gate_passes_without_verdict(self):
+        out = gen_gate(self.root, "counter_v1")
+        self.assertEqual(out["status"], "static_pass", out)
+        self.assertFalse(out["counts_as_pass"])
+
+    def test_gold_verdict_passes_and_registers(self):
+        out = gen_gate(self.root, "counter_v1",
+                       verdict_source="gold_tb",
+                       verdict_tb_id="counter_gold_tb")
+        self.assertEqual(out["status"], "pass", out)
+        self.assertTrue(out["counts_as_pass"])
+        audit = gen_register(self.root, "counter_v1",
+                             verdict_source="gold_tb",
+                             verdict_tb_id="counter_gold_tb")
+        self.assertTrue(audit["counts_as_pass"])
+        self.assertTrue((self.root / audit["audit"]).is_file())
+
+    def test_generated_tb_verdict_refused(self):
+        with self.assertRaises(GenError):
+            gen_register(self.root, "counter_v1",
+                         verdict_source="gold_tb",
+                         verdict_tb_id="counter_tb")
+
+    def test_degraded_never_counts_as_pass(self):
+        out = gen_gate(self.root, "counter_v1",
+                       verdict_source="degraded",
+                       verdict_tb_id="counter_gold_tb")
+        self.assertEqual(out["status"], "pass", out)
+        self.assertFalse(out["counts_as_pass"])
+
+    def test_scan_rejects_finish_in_rtl_before_tools(self):
+        rtl = self.root / "gen" / "counter_v1" / "rtl" / "counter.sv"
+        rtl.write_text(rtl.read_text() + "\ninitial $finish;\n")
+        out = gen_gate(self.root, "counter_v1")
+        self.assertEqual(out["status"], "fail")
+        self.assertEqual(out["stages"][1]["stage"], "scan")
+
+    def test_whitelist_rejects_extra_artifact(self):
+        extra = self.root / "gen" / "counter_v1" / "rtl" / "evil.sv"
+        extra.write_text("module evil; endmodule\n")
+        out = gen_gate(self.root, "counter_v1")
+        self.assertEqual(out["status"], "fail")
+        self.assertEqual(out["stages"][0]["stage"], "whitelist")
+
+    def test_interface_mismatch_classified(self):
+        rtl = self.root / "gen" / "counter_v1" / "rtl" / "counter.sv"
+        rtl.write_text(rtl.read_text().replace("[7:0] count_o",
+                                              "[3:0] count_o"))
+        out = gen_gate(self.root, "counter_v1")
+        self.assertEqual(out["status"], "fail", out)
+        failed = [s for s in out["stages"] if s["status"] == "fail"]
+        self.assertEqual(failed[0]["stage"], "interface")
+
+
+if __name__ == "__main__":
+    unittest.main()

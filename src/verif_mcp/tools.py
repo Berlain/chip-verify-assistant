@@ -725,3 +725,23 @@ class VerifTools:
             work_root=self.simrun_dir,
             task_store=self._task_store() if task_id else None)
         return result.to_record()
+
+
+    # --- Direction B B1: design-generation pipeline (deterministic) ---
+    def gen_spec_check(self, spec_id: str) -> dict[str, Any]:
+        from gen import load_spec
+        return {"status": "ok", "spec": load_spec(self.root, spec_id).to_record()}
+
+    def gen_gate(self, spec_id: str, verdict_source: str | None = None,
+                 verdict_tb_id: str | None = None) -> dict[str, Any]:
+        from gen import gen_gate
+        return gen_gate(self.root, spec_id,
+                        verdict_source=verdict_source,
+                        verdict_tb_id=verdict_tb_id)
+
+    def gen_register(self, spec_id: str, verdict_source: str,
+                     verdict_tb_id: str) -> dict[str, Any]:
+        from gen import gen_register
+        return gen_register(self.root, spec_id,
+                            verdict_source=verdict_source,
+                            verdict_tb_id=verdict_tb_id)

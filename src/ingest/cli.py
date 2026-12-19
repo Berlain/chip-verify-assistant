@@ -512,6 +512,34 @@ def _cmd_sim(args) -> None:
         raise SystemExit(1)
 
 
+def _cmd_gen(args) -> None:
+    """Direction B B1 generation pipeline CLI (same code as MCP gen_*).
+    Exit 0 pass/static_pass, 1 gate fail, 2 usage/spec/registry error."""
+    from gen import GenError, gen_gate, gen_register, load_spec
+    root = Path(__file__).resolve().parents[2]
+    try:
+        if args.gen_spec_check:
+            out = {"status": "ok",
+                   "spec": load_spec(root, args.spec_id).to_record()}
+            print(json.dumps(out, ensure_ascii=False, indent=2))
+            return
+        if args.gen_register:
+            out = gen_register(root, args.spec_id,
+                               verdict_source=args.verdict_source,
+                               verdict_tb_id=args.verdict_tb_id)
+            print(json.dumps(out, ensure_ascii=False, indent=2))
+            return
+        out = gen_gate(root, args.spec_id,
+                       verdict_source=args.verdict_source or None,
+                       verdict_tb_id=args.verdict_tb_id or None)
+    except GenError as exc:
+        print(str(exc), file=sys.stderr)
+        raise SystemExit(2) from exc
+    print(json.dumps(out, ensure_ascii=False, indent=2))
+    if out["status"] not in ("pass", "static_pass"):
+        raise SystemExit(1)
+
+
 def main() -> None:
     parser = argparse.ArgumentParser(
         description="Import specs and SystemVerilog into a cited chunk index, and manage verification memory."
@@ -678,7 +706,21 @@ def main() -> None:
     parser.add_argument("--test", type=str, default="", help="Registered sim test id within the case (with --sim-run)")
     parser.add_argument("--sim-timeout", type=float, default=None, help="Per-phase sim timeout seconds; may only shrink the registered cap")
     parser.add_argument("--sim-registry", type=Path, default=None, help="Sim registry TOML (default configs/regress.toml or VERIF_SIMRUN_REGISTRY)")
+    parser.add_argument("--gen-spec-check", action="store_true", help="Validate a registered generation spec (specs/<spec_id>.md)")
+    parser.add_argument("--gen-gate", action="store_true", help="Run the B1 gate chain on gen/<spec_id>/ artifacts")
+    parser.add_argument("--gen-register", action="store_true", help="Register gate-passing artifacts as a simrun case (needs verdict source/id)")
+    parser.add_argument("--spec-id", type=str, default="", help="Registered spec id (with --gen-*)")
+    parser.add_argument("--verdict-source", type=str, default="", choices=("", "gold_tb", "human_tb", "degraded"), help="Verdict TB source (H1; generated TB never counts)")
+    parser.add_argument("--verdict-tb-id", type=str, default="", help="Registered verdict TB id from configs/verdict_tbs.toml")
     args = parser.parse_args()
+
+    if args.gen_spec_check or args.gen_gate or args.gen_register:
+        if not args.spec_id:
+            parser.error("--gen-* requires --spec-id")
+        if args.pack or args.root is not None:
+            parser.error("--gen-* cannot be combined with --pack or an ingest root")
+        _cmd_gen(args)
+        return
 
     if args.sim_doctor or args.sim_run:
         if args.pack or args.root is not None:

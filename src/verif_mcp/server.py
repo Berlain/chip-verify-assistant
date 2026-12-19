@@ -469,6 +469,66 @@ def _tool_schemas() -> list[dict[str, Any]]:
                 "additionalProperties": False,
             },
         },
+        {
+            "name": "gen_spec_check",
+            "description": (
+                "Validate a registered design-generation spec "
+                "(specs/<spec_id>.md): machine head schema, interface "
+                "table, clocking and the H7 semantic checklist. "
+                "Deterministic; never calls a model."
+            ),
+            "inputSchema": {
+                "type": "object",
+                "properties": {"spec_id": {"type": "string"}},
+                "required": ["spec_id"],
+                "additionalProperties": False,
+            },
+        },
+        {
+            "name": "gen_gate",
+            "description": (
+                "Run the B1 gate chain on generated artifacts in "
+                "gen/<spec_id>/ (whitelist, dangerous-construct scan "
+                "before any tool, interface alignment, Verilator lint, "
+                "Yosys synth). With verdict_source+verdict_tb_id also "
+                "runs the simrun verdict; the verdict TB must be "
+                "registered in configs/verdict_tbs.toml -- a generated "
+                "TB can never be the verdict (H1). Without a verdict "
+                "source the result is static_pass, not a pass."
+            ),
+            "inputSchema": {
+                "type": "object",
+                "properties": {
+                    "spec_id": {"type": "string"},
+                    "verdict_source": {"type": "string",
+                        "enum": ["gold_tb", "human_tb", "degraded"]},
+                    "verdict_tb_id": {"type": "string"},
+                },
+                "required": ["spec_id"],
+                "additionalProperties": False,
+            },
+        },
+        {
+            "name": "gen_register",
+            "description": (
+                "Register gate-passing generated artifacts as a simrun "
+                "case with a mandatory verdict_source and registered "
+                "verdict_tb_id (H1); writes an audit record under "
+                "data/gen/. Degraded registrations never count as a "
+                "pass. Refuses when the gate does not pass."
+            ),
+            "inputSchema": {
+                "type": "object",
+                "properties": {
+                    "spec_id": {"type": "string"},
+                    "verdict_source": {"type": "string",
+                        "enum": ["gold_tb", "human_tb", "degraded"]},
+                    "verdict_tb_id": {"type": "string"},
+                },
+                "required": ["spec_id", "verdict_source", "verdict_tb_id"],
+                "additionalProperties": False,
+            },
+        },
     ]
 
 
@@ -634,6 +694,16 @@ def bind_tools(svc: VerifTools) -> dict[str, ToolHandler]:
         "sim_doctor": lambda args: _no_extra_args("sim_doctor", args)
         or svc.sim_doctor(),
         "sim_run": lambda args: _sim_run_args(svc, args),
+        "gen_spec_check": lambda args: svc.gen_spec_check(
+            spec_id=args.get("spec_id", "") or ""),
+        "gen_gate": lambda args: svc.gen_gate(
+            spec_id=args.get("spec_id", "") or "",
+            verdict_source=args.get("verdict_source"),
+            verdict_tb_id=args.get("verdict_tb_id")),
+        "gen_register": lambda args: svc.gen_register(
+            spec_id=args.get("spec_id", "") or "",
+            verdict_source=args.get("verdict_source", "") or "",
+            verdict_tb_id=args.get("verdict_tb_id", "") or ""),
         "task_archive": lambda args: svc.task_archive(
             task_id=args.get("task_id", "") or "",
             path=args.get("path", "") or "",
