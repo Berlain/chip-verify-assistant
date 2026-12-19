@@ -1,16 +1,30 @@
 # chip-verify-assistant
 
-面向本地模型（`qwen4-35b-A3B`，MoE，名称所示约 3B 激活参数）的芯片验证助手：用分层检索和验证记忆，把规格书、RTL 和 testbench 压进有限上下文预算，并带上引用。
+面向本地模型（`qwen4-35b-A3B`，MoE，名称所示约 3B 激活参数）的芯片设计—验证—调试闭环助手：用分层检索和验证记忆把规格书、RTL 和 testbench 压进有限上下文预算并带上引用，用确定性执行链（仿真判定、补丁白名单、限停、计账）约束模型在闭环里的工作。最终目标是先把设计—验证—调试闭环跑稳定，后端综合后置。
 
-一期范围是验证助手，不是闭环：查规格、定位相关代码、给下一步建议。运行时只指向本地模型，不调用外部云端模型。公司环境离线：索引、打包、验证记忆和 MCP 工具都在本机完成，不访问外网，也不做云端 embedding。
+运行时只指向本地模型，不调用外部云端模型。公司环境离线：索引、打包、验证记忆和 MCP 工具都在本机完成，不访问外网，也不做云端 embedding。云端只用公开语料做接线与基线验证，结论不替代现场离线验收。
+
+详细使用方法见 [docs/usage-guide.md](docs/usage-guide.md)。
 
 ## 当前进度
 
-- 已完成 OpenTitan I2C 的规格 / SystemVerilog 导入和带引用索引
-- 已完成按 32K（上限 64K）预算打包检索上下文；每条打包结果都带路径和行号引用
-- 已完成验证记忆的读写与按预算打包（结论、失败用例、VCS/工具文本结果）；原始波形 / FSDB 不会进入记忆或模型
-- 已完成本地 MCP stdio 服务，供 Claude Code / DeepSeek Harness 调用同一套工具；服务本身不调用任何模型。Harness 应把打包上下文发给本地 qwen4-35b-A3B
-- 已写下 OpenTitan I2C 三题的打包记录（查规格 / 定位代码 / 下一步建议），见 [docs/acceptance-i2c.md](docs/acceptance-i2c.md)。那是历史打包直出和 qwen3.8-27b 联网评测，答案来自 32K 打包上下文，不是本地 qwen4-35b-A3B 的 4.1 通过；4.1 仍须在新模型上先完成
+**方向 A（芯片调试闭环）已收口**，设计依据 [docs/debug-loop-design.md](docs/debug-loop-design.md)：
+
+- 预算分档阶段 1–6：档位解析（`lookup` 32K / `locate` 64K / `debug` 128K）、配置层、MCP 暴露与稳定前缀组装、debug 失败日志桶、只观测计账、任务级状态与失败签名（见下文各节与 [docs/budget-tiers-design.md](docs/budget-tiers-design.md)）
+- A1 仿真运行器 `simrun`：Verilator/Icarus/cocotb 统一接口、注册表限定 `case_id`/`test_id`、nonce 三方一致判定防伪造（见「仿真运行器」节）
+- A2 注入 bug 题集：自写 counter/FIFO/UART 共 18 题，金版/变异版有效性门槛（见「注入 bug 题集」节）；云端公开语料闭环评测已跑通链路，但出现天花板效应，只证明链路通，不证明真实难度下的稳定性
+- A5 停止执行：轮次/无进展/token/sim 上限由确定性判定函数在轮次边界判停，阈值在 `configs/budget.toml` 的 `[stop]` 段可配置，续跑只走人工 CLI、不进模型工具面
+- M5 patch 原子性：每轮从干净基线加已接受 patch 栈重建，候选先校验重放，失败整轮丢弃，pass 后才入栈；opensim 原型线已迁移为 `i2c_lite` 注册 case，默认走 simrun 判定
+- 企业兼容附录 [docs/debug-loop-design-appendix-vcs-traceweave.md](docs/debug-loop-design-appendix-vcs-traceweave.md)：VCS+Verdi 后端与 TraceWeave 证据代理接缝的设计契约（方向可兼容，执行器与信任边界需重写/新建）；落地依赖现场参数，尚未实现
+
+**方向 B（设计生成）推进中**，设计依据 [docs/design-gen-design.md](docs/design-gen-design.md)：
+
+- B1 生成管线骨架已落地：规格格式与完整性校验、产物正向白名单、门禁链（路径白名单 → 危险构造扫描 → 接口对齐 → lint → Yosys 综合 → simrun 判定）、MCP 工具 `gen_spec_check` / `gen_gate` / `gen_register`（判定 TB 来源必填，生成 TB 禁止注册为判定，降级判定不计通过率）；示例见 `specs/counter_v1.md` 与 `gen/counter_v1/`
+- B2 自写小模块生成评测（金 TB 判定，测一次通过率与失败分类）为下一步；B3 生成加调试闭环以 B2 数据为立项门槛，B4 再做外部基准抽样对照
+
+**基础设施**：本地 MCP stdio 服务共 20 个工具（见「接入 Claude Code / DeepSeek Harness」节）；CI 在 push 到 main 与 PR 时运行 22 个测试模块加 MCP smoke（含 opensim/simrun 真工具测试，CI 内安装 Verilator/Icarus/cocotb）。
+
+**尚未完成**：现场真实项目离线验证（真实规格/RTL 索引、真实失败日志、本地 qwen 加 vLLM 并发、约两周计账后校准阈值）仍待现场数据；OpenTitan I2C 三题的历史记录见 [docs/acceptance-i2c.md](docs/acceptance-i2c.md)，那是历史打包直出和 qwen3.8-27b 联网评测，不是本地 qwen4-35b-A3B 的通过结论，仍须在新模型上重跑。
 
 ## 导入索引
 
@@ -90,7 +104,7 @@ PYTHONPATH=src python3 -m ingest.cli --memory-seed-samples
 
 ## 接入 Claude Code / DeepSeek Harness（本地 MCP）
 
-本仓库提供一个 **stdio MCP 服务**（标准库实现，无需安装 MCP SDK，也不访问外网）。工具包括 `search_chunks`、`pack_context`、`memory_search` / `memory_write` / `memory_list`、`get_budget`、`task_create` / `task_get` / `task_list` / `task_update` / `task_archive`、`sim_doctor` / `sim_run`（调试闭环 A1 仿真运行器，见下）、`gen_spec_check` / `gen_gate` / `gen_register`（方向 B B1 设计生成管线，见 docs/design-gen-design.md 第 3 节）。服务本身 **不会** 调用 Claude、DeepSeek 或任何云端模型；在公司离线环境里，由 harness 把打包上下文发给本地 qwen4-35b-A3B。
+本仓库提供一个 **stdio MCP 服务**（标准库实现，无需安装 MCP SDK，也不访问外网）。共 20 个工具：检索打包 `search_chunks`、`pack_context`、`pack_context_stepwise`、`get_budget`；验证记忆 `memory_search` / `memory_write` / `memory_list` / `memory_ingest_log` / `memory_search_similar`；任务状态与限停 `task_create` / `task_get` / `task_list` / `task_update` / `task_archive` / `task_check_stop`；仿真运行器 `sim_doctor` / `sim_run`（调试闭环 A1，见下）；设计生成 `gen_spec_check` / `gen_gate` / `gen_register`（方向 B B1，见 [docs/design-gen-design.md](docs/design-gen-design.md) 第 3 节）。续跑（resume）故意不在工具面内，只能人工 CLI 执行。服务本身 **不会** 调用 Claude、DeepSeek 或任何云端模型；在公司离线环境里，由 harness 把打包上下文发给本地 qwen4-35b-A3B。
 
 启动：
 
@@ -122,7 +136,7 @@ PYTHONPATH=src python3 -m verif_mcp.smoke
 
 ## 仿真运行器（调试闭环 A1）
 
-`sim_run`（MCP）/ `--sim-run`（CLI）跑 `configs/regress.toml` 里注册的仿真用例：调用方只能选 `case_id`/`test_id`，工具（Verilator/Icarus/cocotb）、top、源码、test 入口与 defines 全部来自注册表，未注册 id 直接拒绝，原始 top/defines 不接受。每次运行把源码复制进隔离工作目录 `data/simrun/`（不进版本管理），原树只读；超时杀进程组，日志有大小上限，工具缺失明确报 `tool_missing` 不降级。判定防伪造：pass/fail 标记由 harness 注入的 wrapper 在 final 阶段带 per-run nonce 产生，源码预扫描拒绝标记串与白名单外 system task；退出码、scoreboard 文件、nonce 标记三方一致才判 pass，不一致标 `error`。testbench 契约：top 模块暴露 `integer simrun_checks` / `integer simrun_errors` 并在结束时 `$finish`（样例 `examples/simrun/counter/`，三工具冒烟用例已注册）。传 `task_id` 时先判任务级限停、再预扣单轮 sim 上限（注册表 `[limits]` 优先，未设时用 `[stop]` 默认 `sim_runs_per_round=8`/`sim_seconds_total=1800`/`tool_calls_per_round=64`），超限或已停返回 `budget_exhausted`（含停止摘要），且只写 sim 计数不写轮次（轮次归 harness 循环）。设计依据见 [docs/debug-loop-design.md](docs/debug-loop-design.md) 第 3、5 节；限停判定全套（A5）已实现，回归门禁（A6）尚未实现。
+`sim_run`（MCP）/ `--sim-run`（CLI）跑 `configs/regress.toml` 里注册的仿真用例：调用方只能选 `case_id`/`test_id`，工具（Verilator/Icarus/cocotb）、top、源码、test 入口与 defines 全部来自注册表，未注册 id 直接拒绝，原始 top/defines 不接受。每次运行把源码复制进隔离工作目录 `data/simrun/`（不进版本管理），原树只读；超时杀进程组，日志有大小上限，工具缺失明确报 `tool_missing` 不降级。判定防伪造：pass/fail 标记由 harness 注入的 wrapper 在 final 阶段带 per-run nonce 产生，源码预扫描拒绝标记串与白名单外 system task；退出码、scoreboard 文件、nonce 标记三方一致才判 pass，不一致标 `error`。testbench 契约：top 模块暴露 `integer simrun_checks` / `integer simrun_errors` 并在结束时 `$finish`（样例 `examples/simrun/counter/`，三工具冒烟用例已注册）。传 `task_id` 时先判任务级限停、再预扣单轮 sim 上限（注册表 `[limits]` 优先，未设时用 `[stop]` 默认 `sim_runs_per_round=8`/`sim_seconds_total=1800`/`tool_calls_per_round=64`），超限或已停返回 `budget_exhausted`（含停止摘要），且只写 sim 计数不写轮次（轮次归 harness 循环）。设计依据见 [docs/debug-loop-design.md](docs/debug-loop-design.md) 第 3、5 节；限停判定全套（A5）与 patch 栈原子性（M5，`src/simrun/patchstack.py`：候选在一次性 overlay 校验/重放，失败整轮丢弃不进栈，pass 后入栈留档）已实现。
 
 ```bash
 PYTHONPATH=src python3 -m ingest.cli --sim-doctor
@@ -131,7 +145,7 @@ PYTHONPATH=src python3 -m ingest.cli --sim-run --case counter --test icarus_smok
 
 ## 注入 bug 题集（调试闭环 A2）
 
-`questions/` 是自写小模块题集：`prog_counter` / `sync_fifo` / `uart` 三模块 × 6 题 = 18 题（L1/L2/L3 各 6），每题对金 RTL 做单点变异，变异后 RTL 只在评测工作副本生成。模型可见材料只有规格短文、（变异后）RTL 工作副本、testbench 与按 `log_policy` 处理的日志（L2/L3 强制 sanitized）；`questions/manifest.toml` 与 `questions/mutations.toml` 是评测侧文件，绝不打包/索引/展示给被评测模型。有效性门槛：金版必 pass、变异版必 fail 且两次失败签名一致，一键校验 `PYTHONPATH=src python3 -m simrun.questions --validate`。金版 smoke 已注册进 `configs/regress.toml`。加题方法见 [questions/README.md](questions/README.md)；闭环评测协议（A4）尚未实现，本题集不产出基线结论。
+`questions/` 是自写小模块题集：`prog_counter` / `sync_fifo` / `uart` 三模块 × 6 题 = 18 题（L1/L2/L3 各 6），每题对金 RTL 做单点变异，变异后 RTL 只在评测工作副本生成。模型可见材料只有规格短文、（变异后）RTL 工作副本、testbench 与按 `log_policy` 处理的日志（L2/L3 强制 sanitized）；`questions/manifest.toml` 与 `questions/mutations.toml` 是评测侧文件，绝不打包/索引/展示给被评测模型。有效性门槛：金版必 pass、变异版必 fail 且两次失败签名一致，一键校验 `PYTHONPATH=src python3 -m simrun.questions --validate`。金版 smoke 已注册进 `configs/regress.toml`。加题方法见 [questions/README.md](questions/README.md)。云端已用 dsh 加云端 qwen 跑过闭环评测（自写集与外部行为变异抽样均全修复），但两轮都出现天花板效应，且协议有放宽项，满分不与基准原始成绩可比，只证明执行链跑通；真实难度下的修复率须靠现场真实项目验证。
 
 ## 离线部署与验收
 
@@ -141,7 +155,17 @@ PYTHONPATH=src python3 -m ingest.cli --sim-run --case counter --test icarus_smok
 
 ## 开源仿真原型
 
-开源仿真原型（Verilator、合成 I2C-like 小 DUT 上的自动 TB / 回归 / 播种修 bug / 波形文本）见 [docs/opensim.md](docs/opensim.md)。闭环命令：`PYTHONPATH=src python3 -m opensim.cli closed-loop`（云端 `qwen3.8-27b` 是已冻结的历史替身，不是离线验收目标；离线目标现为本地 `qwen4-35b-A3B`。Verilator 替身调试器。不是离线本地 Qwen 验收，也不是 VCS/Verdi 兼容证明）。这些 27B 替身结果不得结转。这不是 VCS/Verdi、线 A 或 C2 的替代，也不能作为公司侧自动 TB/回归/修 bug/波形在 A 与 C 打通前立项的理由。
+开源仿真原型（Verilator、合成 I2C-like 小 DUT 上的自动 TB / 回归 / 播种修 bug / 波形文本）见 [docs/opensim.md](docs/opensim.md)。四个金测试已注册为 `i2c_lite` case（`configs/regress.toml`），默认经 simrun 运行，走 nonce 三方判定与计账；旧 `closed-loop` 命令已冻结并带弃用警告。历史云端 `qwen3.8-27b` 替身结果不得结转：不是离线本地 Qwen 验收，也不是 VCS/Verdi 兼容证明。
+
+## 方向 B：设计生成（B1）
+
+规格到 RTL + TB + 断言的生成管线骨架已落地，设计与安全契约见 [docs/design-gen-design.md](docs/design-gen-design.md)。要点：规格用 Markdown 加机器头，接口表为唯一接口真相；生成产物走正向白名单与行数上限；门禁链顺序为路径白名单 → 危险构造扫描 → 接口对齐（Yosys 端口 JSON）→ Verilator lint → Yosys 综合 → simrun 判定，每步工具隔离、独立超时；判定 TB 与生成 TB 分离，`gen_register` 必须声明 `verdict_source`，生成 TB 注册为判定会被硬拒绝，无金 TB 的降级判定不计通过率。MCP 工具 `gen_spec_check` / `gen_gate` / `gen_register` 只做确定性动作，不调用模型。示例规格与产物见 `specs/counter_v1.md`、`gen/counter_v1/`，金 TB 注册见 `configs/verdict_tbs.toml`。生成质量基线（B2）尚未测出，不要把管线跑通当作生成可靠。
+
+## CI 与本地验证规则
+
+CI（`.github/workflows/ci.yml`）在 push 到 main 与 PR 时运行 22 个测试模块加 MCP smoke，含 opensim/simrun 真工具测试（CI 内 apt 安装 Verilator/Icarus，pip 安装 cocotb 与 beautifulsoup4）。
+
+提交前本地验证是硬门槛：相关测试模块必须先在本地真跑 pass，涉及仿真的改动先确认工具可用（`--sim-doctor` 三工具 available）并真跑相关仿真，未验证不提交，避免返工。本地需要 Verilator 5.x、Icarus Verilog、Yosys 与 cocotb。
 
 ## 一期验收（OpenTitan I2C）
 
