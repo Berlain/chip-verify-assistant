@@ -1,0 +1,11 @@
+# Registered verdict testbenches for direction B (human edited).
+# gen_register only accepts verdict_tb_id entries from this file;
+# a generated TB can never be a verdict TB (design-gen H1).
+# source_kind must be gold or human; "generated" is refused.
+
+[verdict_tbs.counter_gold_tb]
+source = "examples/simrun/counter/tb/tb_counter.sv"
+top = "tb_counter"
+test = "counter_smoke"
+tool = "icarus"
+source_kind = "gold"

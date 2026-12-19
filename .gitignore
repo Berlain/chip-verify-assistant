@@ -59,3 +59,6 @@ data/tasks/
 
 # Debug-loop A1 sim runner work dirs (never commit)
 data/simrun/
+
+# Direction B B1 dynamic registration/audit (never commit)
+data/gen/

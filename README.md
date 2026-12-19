@@ -90,7 +90,7 @@ PYTHONPATH=src python3 -m ingest.cli --memory-seed-samples
 
 ## 接入 Claude Code / DeepSeek Harness（本地 MCP）
 
-本仓库提供一个 **stdio MCP 服务**（标准库实现，无需安装 MCP SDK，也不访问外网）。工具包括 `search_chunks`、`pack_context`、`memory_search` / `memory_write` / `memory_list`、`get_budget`、`task_create` / `task_get` / `task_list` / `task_update` / `task_archive`、`sim_doctor` / `sim_run`（调试闭环 A1 仿真运行器，见下）。服务本身 **不会** 调用 Claude、DeepSeek 或任何云端模型；在公司离线环境里，由 harness 把打包上下文发给本地 qwen4-35b-A3B。
+本仓库提供一个 **stdio MCP 服务**（标准库实现，无需安装 MCP SDK，也不访问外网）。工具包括 `search_chunks`、`pack_context`、`memory_search` / `memory_write` / `memory_list`、`get_budget`、`task_create` / `task_get` / `task_list` / `task_update` / `task_archive`、`sim_doctor` / `sim_run`（调试闭环 A1 仿真运行器，见下）、`gen_spec_check` / `gen_gate` / `gen_register`（方向 B B1 设计生成管线，见 docs/design-gen-design.md 第 3 节）。服务本身 **不会** 调用 Claude、DeepSeek 或任何云端模型；在公司离线环境里，由 harness 把打包上下文发给本地 qwen4-35b-A3B。
 
 启动：
 
