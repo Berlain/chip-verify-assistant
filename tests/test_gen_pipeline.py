@@ -101,6 +101,35 @@ class GateTest(unittest.TestCase):
         self.assertEqual(out["status"], "fail")
         self.assertEqual(out["stages"][1]["stage"], "scan")
 
+    def test_scan_ignores_denied_words_in_comments_and_strings(self):
+        # B2 regression: prose like "no bind" / "after reset release"
+        # and $error strings must not trip the denylist scan.
+        rtl = self.root / "gen" / "counter_v1" / "rtl" / "counter.sv"
+        rtl.write_text(rtl.read_text() +
+                       "\n// no bind, no force; after reset release\n"
+                       "/* defparam $finish SIMRUN */\n")
+        tb = self.root / "gen" / "counter_v1" / "tb" / "counter_tb.sv"
+        tb.write_text(tb.read_text() +
+                      '\n// checker uses no bind\n'
+                      'initial $error("did not force outputs");\n')
+        out = gen_gate(self.root, "counter_v1")
+        scan = [s for s in out["stages"] if s["stage"] == "scan"]
+        self.assertEqual(scan[0]["status"], "pass", out)
+
+    def test_scan_still_rejects_real_force_and_bind(self):
+        rtl = self.root / "gen" / "counter_v1" / "rtl" / "counter.sv"
+        rtl.write_text(rtl.read_text() +
+                       "\ninitial force count_o = 8'd0;\n")
+        out = gen_gate(self.root, "counter_v1")
+        self.assertEqual(out["status"], "fail")
+        self.assertEqual(out["stages"][1]["stage"], "scan")
+        rtl.write_text(rtl.read_text().replace(
+            "initial force count_o = 8'd0;",
+            "bind counter counter_sva u_sva (.*);"))
+        out = gen_gate(self.root, "counter_v1")
+        self.assertEqual(out["status"], "fail")
+        self.assertEqual(out["stages"][1]["stage"], "scan")
+
     def test_whitelist_rejects_extra_artifact(self):
         extra = self.root / "gen" / "counter_v1" / "rtl" / "evil.sv"
         extra.write_text("module evil; endmodule\n")
