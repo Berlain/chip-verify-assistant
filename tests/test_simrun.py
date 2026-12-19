@@ -10,6 +10,7 @@ from __future__ import annotations
 
 import json
 import os
+import re
 import shutil
 import sys
 import tempfile
@@ -219,6 +220,45 @@ top = "tb_counter"
                       work_root=self.tmp / "data" / "simrun")
         self.assertEqual(out.status, "error")
         self.assertIn("symlink", out.error)
+
+
+    def test_repo_registry_includes_resolve_via_include_dirs(self):
+        # Regression: i2c_lite TBs `include "i2c_lite_bfm.svh", but the
+        # case registered no include_dirs, so simrun never copied the
+        # header into the isolated work dir and every test failed with
+        # compile_error. Every `include in a registered source (or in a
+        # header under include_dirs) must resolve through include_dirs,
+        # the only paths simrun copies headers from.
+        root = Path(__file__).resolve().parents[1]
+        registry = load_registry(root / "configs" / "regress.toml", root)
+        i2c_tests = [t for (case, _), t in registry.tests.items()
+                     if case == "i2c_lite"]
+        self.assertEqual(len(i2c_tests), 4)
+        for spec in i2c_tests:
+            self.assertIn("sim/tb", spec.include_dirs,
+                          f"i2c_lite/{spec.test_id} lost sim/tb include")
+        include_re = re.compile(r'^\s*`include\s+"([^"]+)"', re.M)
+        for spec in registry.tests.values():
+            scan = [root / rel for rel in spec.sources
+                    if rel.endswith((".v", ".sv", ".svh", ".vh"))]
+            for inc_dir in spec.include_dirs:
+                scan += sorted(p for p in (root / inc_dir).iterdir()
+                               if p.suffix in (".svh", ".vh"))
+            for path in scan:
+                self.assertTrue(path.is_file(),
+                                f"{spec.case_id}/{spec.test_id}: "
+                                f"registered source missing: {path}")
+                for inc in include_re.findall(
+                        path.read_text(encoding="utf-8",
+                                       errors="replace")):
+                    resolved = inc in spec.sources or any(
+                        (root / inc_dir / inc).is_file()
+                        for inc_dir in spec.include_dirs)
+                    self.assertTrue(
+                        resolved,
+                        f"{spec.case_id}/{spec.test_id}: {path.name} "
+                        f"includes {inc!r} but include_dirs="
+                        f"{spec.include_dirs} does not provide it")
 
 
 class TestScanAndSanitize(SimrunCase):

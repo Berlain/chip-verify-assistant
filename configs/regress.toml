@@ -127,6 +127,7 @@ log_policy = "raw"
 [cases.i2c_lite]
 description = "Opensim i2c_lite_target golden tests (M7 migration)"
 sources = ["sim/rtl/i2c_lite_target.sv"]
+include_dirs = ["sim/tb"]
 
 [cases.i2c_lite.tests.test_addr_ack]
 tool = "verilator"
