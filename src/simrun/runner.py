@@ -489,8 +489,11 @@ def run_sim(
         compile_log_path=rel(work_dir / "compile.log"),
         scoreboard_path=rel(work_dir / "scoreboard.json"))
 
-    # H5/M1: reserve against single-round limits before running; the
-    # reservation writes sim counters only, never rounds.
+    # H5/M1/A5: judge the task-level stop and reserve against the
+    # single-round limits before running; the reservation writes sim
+    # counters only, never rounds. Registry [limits] values override
+    # the stop-config defaults inside reserve_sim; a stopped task or a
+    # reached cap returns budget_exhausted with reason + stop summary.
     reservation: dict[str, Any] | None = None
     if request.task_id and task_store is not None:
         try:
@@ -498,7 +501,8 @@ def run_sim(
                 request.task_id,
                 reserve_seconds=spec.timeout_s * 2,
                 sim_runs_per_round=registry.limits.sim_runs_per_round,
-                sim_seconds_total=registry.limits.sim_seconds_total)
+                sim_seconds_total=registry.limits.sim_seconds_total,
+                tool_calls_per_round=registry.limits.tool_calls_per_round)
         except BudgetExhaustedError as exc:
             result.status = "budget_exhausted"
             result.error = str(exc)

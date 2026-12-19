@@ -341,12 +341,15 @@ class PackedContext:
     # Stage 5 observe-only accounting outcome; never affects the pack.
     accounting_recorded: bool = False
     accounting_warning: str | None = None
-    # Stage 6 task-level accounting (observe-only, never stops a task).
+    # Stage 6 task accounting + A5 stop state after this round.
     task_id: str | None = None
     task_round: int | None = None
     task_summary_text: str = ""
     task_summary_tokens: int = 0
     task_usage: dict[str, Any] | None = None
+    # Stop summary when this round reached a limit (next round will be
+    # refused at the boundary); None while the task may continue.
+    task_stop_summary: dict[str, Any] | None = None
 
     def summary(self) -> dict[str, Any]:
         return {
@@ -387,6 +390,7 @@ class PackedContext:
             "task_round": self.task_round,
             "task_summary_tokens": self.task_summary_tokens,
             "task_usage": self.task_usage,
+            "task_stop_summary": self.task_stop_summary,
         }
 
     def to_record(self) -> dict[str, Any]:
@@ -401,7 +405,7 @@ class PackedContext:
         return rec
 
 
-def pack_context(
+def _pack_context_impl(
     store: ChunkStore,
     query: str = "",
     *,
@@ -422,6 +426,7 @@ def pack_context(
     accounting_path: Any = None,
     task_id: str | None = None,
     task_store: Any = None,
+    _round_reservation: Any = None,
 ) -> PackedContext:
     """Retrieve (unless an explicit chunk list is the only input) and pack to budget.
 
@@ -440,14 +445,19 @@ def pack_context(
     changes the pack result; a write failure surfaces as
     summary()["accounting_warning"] instead of failing the pack.
 
-    Stage 6: with `task_id`, the bounded task-state summary (at most
-    1/3 of the instruction bucket, design 10.3) is returned as
+    Stage 6 + A5: with `task_id`, the bounded task-state summary (at
+    most 1/3 of the instruction bucket, design 10.3) is returned as
     task_summary_text for the harness instruction bucket, and this
-    pack is recorded as one task round with observe-only threshold
-    markers (over_round_budget / over_token_budget / no_progress).
-    Nothing stops or blocks the task. An unknown/invalid task_id is
-    an explicit error before packing. `task_store` is a TaskStore or
-    a tasks directory; default data/tasks/.
+    pack is recorded as one task round. Stop enforcement (debug-loop
+    design section 5) judges before the round starts: the wrapper
+    reserves the round under lock and a stopped task refuses the pack
+    with budget_exhausted (reason + stop summary) instead of packing.
+    When this round reaches a limit, task_stop_summary carries the
+    graceful-stop summary for the boundary. With stop enforcement
+    disabled (VERIF_STOP_ENABLED=off / [stop] enabled=false) behaviour
+    is exactly stage-6 observe-only. An unknown/invalid task_id is an
+    explicit error before packing. `task_store` is a TaskStore or a
+    tasks directory; default data/tasks/.
     """
     if not query and chunks is None:
         raise ValueError("pack_context requires a query or an explicit chunk list")
@@ -458,7 +468,10 @@ def pack_context(
         from .tasks import TaskStore
 
         store_obj = task_store if hasattr(task_store, "get") else TaskStore(task_store)
-        task_state = store_obj.get(task_id)  # invalid/unknown id: explicit error
+        # Reservation state is post-judge; fall back to a plain read
+        # for direct impl callers (wrapper always reserves first).
+        task_state = (_round_reservation["state"]
+                      if _round_reservation else store_obj.get(task_id))
 
     if tier is not None or max_tier is not None:
         resolution = resolve_tier(
@@ -600,19 +613,26 @@ def pack_context(
         log_text=log_text,
     )
     if task_state is not None:
-        from .tasks import task_summary_text
+        from .tasks import DEFAULT_STOP_LIMITS, task_summary_text
 
         summary_cap = max(instruction_cap // 3, 1)
         result.task_id = task_state["task_id"]
-        result.task_summary_text = task_summary_text(task_state, summary_cap)
+        result.task_summary_text = task_summary_text(
+            task_state, summary_cap,
+            getattr(store_obj, "stop_limits", None)
+            or DEFAULT_STOP_LIMITS)
         result.task_summary_tokens = estimate_tokens(result.task_summary_text)
         packed_total = (result.packed_tokens + result.packed_memory_tokens
                         + result.packed_log_tokens + result.task_summary_tokens)
         updated = store_obj.record_round(
             task_state["task_id"], tier=result.tier,
-            packed_tokens=packed_total, entrypoint=entrypoint)
+            packed_tokens=packed_total, entrypoint=entrypoint,
+            reservation=_round_reservation)
         result.task_round = updated["usage"]["rounds"]
         result.task_usage = updated["usage"]
+        stop = updated.get("stop") or {}
+        if stop.get("stopped"):
+            result.task_stop_summary = stop.get("summary")
     from .accounting import record_pack
 
     recorded, warning = record_pack(
@@ -622,3 +642,30 @@ def pack_context(
     result.accounting_recorded = recorded
     result.accounting_warning = warning
     return result
+
+
+def pack_context(store: ChunkStore, query: str = "", **kwargs: Any) -> PackedContext:
+    """Pack context; with task_id, judge + reserve the round first (A5).
+
+    The reservation is the H5 atomic judge-and-charge point: a stopped
+    task raises BudgetExhaustedError (budget_exhausted + stop summary)
+    before any packing, and parallel packs cannot double-spend the
+    last round. A pack that fails before recording releases its slot.
+    All other arguments are _pack_context_impl's (see its docstring).
+    """
+    task_id = kwargs.get("task_id")
+    if task_id is None:
+        return _pack_context_impl(store, query, **kwargs)
+    from .tasks import TaskStore
+
+    task_store = kwargs.get("task_store")
+    store_obj = (task_store if hasattr(task_store, "get")
+                 else TaskStore(task_store))
+    kwargs["task_store"] = store_obj
+    reservation = store_obj.reserve_round(task_id)
+    try:
+        return _pack_context_impl(store, query,
+                                  _round_reservation=reservation, **kwargs)
+    except BaseException:
+        store_obj.release_round(task_id, reservation)
+        raise

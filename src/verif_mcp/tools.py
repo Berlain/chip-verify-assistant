@@ -164,6 +164,18 @@ class VerifTools:
     def _task_store(self) -> TaskStore:
         return TaskStore(self.tasks)
 
+    def _stop_info(self) -> dict[str, Any]:
+        """A5 stop-enforcement state for get_budget (config-driven)."""
+        try:
+            limits = self._task_store().stop_limits
+        except ValueError as exc:  # misconfiguration reported, not hidden
+            return {"dir": str(self.tasks), "enabled": None,
+                    "error": str(exc)}
+        return {"dir": str(self.tasks), **limits.to_record(),
+                "observe_only": not limits.enabled,
+                "check_tool": "task_check_stop",
+                "resume": "human CLI only (not an MCP tool)"}
+
     def _budget_config(self, tier: str | None = None) -> BudgetConfig:
         """Stage 2 config layers with the MCP parameter on top.
 
@@ -242,9 +254,7 @@ class VerifTools:
             },
             "assembly_order": list(ASSEMBLY_ORDER),
             "accounting": _accounting_info(),
-            "tasks": {"dir": str(self.tasks), "observe_only": True,
-                      "round_budgets": {"locate": 10, "debug": 20},
-                      "no_progress_rounds": 3, "token_budget": 2000000},
+            "tasks": self._stop_info(),
             "notes": (
                 "Budget tiers: lookup 32K (default, ~20K retrieved / 6K memory / "
                 "6K instructions), locate 64K, debug 128K (the only tier above "
@@ -363,6 +373,7 @@ class VerifTools:
             "task_summary_text": result.task_summary_text,
             "task_summary_tokens": result.task_summary_tokens,
             "task_usage": result.task_usage,
+            "task_stop_summary": result.task_stop_summary,
             "log_citations": [_cite_log(item) for item in result.log_items],
             "dropped_log_items": [
                 {"source": d.source, "reason": d.reason, "tokens": d.tokens,
@@ -455,6 +466,7 @@ class VerifTools:
         out["task_summary_text"] = first.task_summary_text
         out["task_summary_tokens"] = first.task_summary_tokens
         out["task_usage"] = first.task_usage
+        out["task_stop_summary"] = first.task_stop_summary
         out["log_citations"] = [_cite_log(item) for item in first.log_items]
         trail = []
         for step in result.steps:
@@ -637,7 +649,10 @@ class VerifTools:
             ],
         }
 
-    # --- Stage 6 task-level state/accounting (observe-only) ---
+    # --- Stage 6 task state + A5 stop enforcement ---
+    # task_check_stop judges; the harness loop executes the stop.
+    # There is deliberately no task_resume here (H4): resume is a
+    # human CLI / out-of-band action, never a model tool.
     def task_create(self, goal: str, tier: str = "lookup",
                     task_id: str | None = None,
                     next_step: str = "", tried: Any = None,
@@ -656,6 +671,11 @@ class VerifTools:
     def task_list(self, status: str | None = None) -> dict[str, Any]:
         return {"tasks_dir": str(self.tasks),
                 "tasks": self._task_store().list(status or None)}
+
+    def task_check_stop(self, task_id: str) -> dict[str, Any]:
+        out = self._task_store().check_stop(task_id)
+        out["tasks_dir"] = str(self.tasks)
+        return out
 
     def task_update(self, task_id: str, **delta: Any) -> dict[str, Any]:
         delta = {k: v for k, v in delta.items() if v is not None}
@@ -691,9 +711,10 @@ class VerifTools:
         """Run one registered sim case/test (H2: ids only).
 
         top/test/defines come from configs/regress.toml; unknown ids
-        are errors. With task_id, single-round sim limits are
-        pre-charged and only sim counters are written (H5/M1) --
-        rounds stay with the harness loop.
+        are errors. With task_id, the task-level stop is judged and
+        single-round sim limits are pre-charged before running
+        (budget_exhausted + stop summary on refusal); only sim
+        counters are written (H5/M1) -- rounds stay with the harness.
         """
         from simrun import SimRequest, load_and_run
 

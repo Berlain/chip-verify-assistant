@@ -14,7 +14,11 @@
 timeout_cap_s = 300
 log_max_bytes = 1048576
 # Single-round limits (H5), enforced by pre-charge when sim_run is
-# given a task_id. Uncomment to enable; unset means observe-only.
+# given a task_id. Values set here override the stop-config defaults
+# (configs/budget.toml [stop]: sim_runs_per_round = 8,
+# sim_seconds_total = 1800, enforced since A5); unset here means the
+# [stop] defaults apply. Task-level stopping (rounds / tokens /
+# no-progress / consecutive timeouts) is judged by task_check_stop.
 # sim_runs_per_round = 8
 # sim_seconds_total = 1800
 

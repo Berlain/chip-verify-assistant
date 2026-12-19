@@ -389,6 +389,54 @@ class TestTaskCounters(SimrunCase):
         self.assertEqual(store.get("t1")["sim"]["runs"], 1)
 
 
+    def test_stopped_task_refused_with_summary(self):
+        # A5: a task at a stop limit refuses sim_run before running,
+        # with budget_exhausted + stop summary (not a guessed verdict).
+        from ingest.tasks import StopLimits
+        store = TaskStore(self.tmp / "tasks",
+                          stop_limits=StopLimits(debug_rounds=1))
+        store.create("fix counter", tier="debug", task_id="t1")
+        store.record_round("t1", tier="debug", packed_tokens=10)
+        out = run_sim(SimRequest("counter", "icarus_smoke",
+                                 task_id="t1"),
+                      registry=self.registry(),
+                      work_root=self.tmp / "data" / "simrun",
+                      task_store=store)
+        self.assertEqual(out.status, "budget_exhausted")
+        self.assertEqual(out.budget["dimension"], "rounds")
+        self.assertTrue(out.budget["stop_summary"]["unresolved"])
+        self.assertEqual(store.get("t1")["sim"]["runs"], 0)
+
+    def test_default_single_round_cap_from_stop_config(self):
+        # Registry [limits] unset: A5 stop-config default (8/round)
+        # applies instead of the old observe-only behaviour.
+        from ingest.tasks import StopLimits
+        store = TaskStore(self.tmp / "tasks",
+                          stop_limits=StopLimits(sim_runs_per_round=1))
+        store.create("fix counter", tier="debug", task_id="t1")
+        reg = self.registry()
+        with mock.patch.object(sim_runner, "_tool_version",
+                               return_value="fake 1.0"), \
+                mock.patch.object(
+                    sim_runner, "_run_process",
+                    TestVerdictAndSignature._fake_process(
+                        self, "x\n", scoreboard={"checks": 1,
+                                                 "errors": 0})):
+            first = run_sim(SimRequest("counter", "icarus_smoke",
+                                       task_id="t1"),
+                            registry=reg,
+                            work_root=self.tmp / "data" / "simrun",
+                            task_store=store)
+            second = run_sim(SimRequest("counter", "icarus_smoke",
+                                        task_id="t1"),
+                             registry=reg,
+                             work_root=self.tmp / "data" / "simrun",
+                             task_store=store)
+        self.assertNotEqual(first.status, "budget_exhausted")
+        self.assertEqual(second.status, "budget_exhausted")
+        self.assertEqual(store.get("t1")["sim"]["runs"], 1)
+
+
 @unittest.skipUnless(shutil.which("iverilog"),
                      "iverilog not on PATH (CI: paste ci-opensim.yml)")
 class TestRealIcarus(SimrunCase):

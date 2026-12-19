@@ -17,3 +17,25 @@
 # Stage 5 accounting is environment-controlled, not a field here:
 # VERIF_ACCOUNTING=off disables, VERIF_ACCOUNTING_PATH moves the JSONL file
 # (default data/accounting/pack_usage.jsonl, not version-controlled).
+
+# Stop enforcement (debug-loop A5, docs/debug-loop-design.md section 5).
+# Deterministic code judges; the harness loop stops gracefully at a
+# round boundary (task_check_stop), pack/sim_run refuse new work with
+# budget_exhausted. Defaults below are the reference values and are
+# already in effect with everything commented out. Uncomment to tune a
+# threshold for the site -- no code change needed. A threshold of 0
+# disables that one dimension. Set enabled = false (or env
+# VERIF_STOP_ENABLED=off) to fall back to stage-6 observe-only
+# accounting during the calibration period; calibrate from real task
+# distributions before tightening anything.
+[stop]
+# enabled = true               # false = observe-only (stage 6)
+# debug_rounds = 20            # round limit, debug tier
+# locate_rounds = 10           # round limit, locate tier
+# lookup_rounds = 0            # 0 = no round limit (default)
+# no_progress_rounds = 3       # same failure signature, consecutive
+# total_tokens = 2000000       # harness total-token ledger (M1)
+# sim_consecutive_timeouts = 3
+# sim_runs_per_round = 8       # single-round caps (H5); regress.toml
+# sim_seconds_total = 1800     # [limits] overrides these two when set
+# tool_calls_per_round = 64    # task-scoped pack/sim_run calls
