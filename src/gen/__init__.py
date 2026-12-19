@@ -10,5 +10,14 @@ from .pipeline import (
     parse_spec_text,
 )
 
+from .strategy import (
+    evaluate_gen_stop,
+    select_evidence,
+    validate_outer_replan,
+    validate_strategy_sketch,
+)
+
 __all__ = ["GenError", "Spec", "artifact_paths", "gen_gate",
-           "gen_register", "load_spec", "parse_spec_text"]
+           "gen_register", "load_spec", "parse_spec_text",
+           "evaluate_gen_stop", "select_evidence",
+           "validate_outer_replan", "validate_strategy_sketch"]

@@ -279,7 +279,10 @@ def record_candidate(gen: dict[str, Any], *, accepted: bool,
 
 
 def record_invalid_outer(gen: dict[str, Any]) -> dict[str, Any]:
-    """F3: no-diff replan consumes the chance, no repair round."""
+    """F3/M12: no-diff replan consumes the sole chance, no repair
+    round; a second invalid attempt is impossible and rejected."""
+    if gen.get("outer_replans_used", 0) >= 1:
+        raise LoopError("outer chance already consumed (M12)")
     gen["outer_replans_used"] += 1
     gen["invalid_outer_attempts"] += 1
     check_invariants(gen)
