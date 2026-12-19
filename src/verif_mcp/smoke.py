@@ -133,14 +133,15 @@ def run() -> int:
 
             listed = _rpc(proc, "tools/list", {}, req_id=2)
             names = [t["name"] for t in (listed.get("result") or {}).get("tools") or []]
-            expected = {"search_chunks", "pack_context", "pack_context_stepwise", "memory_search", "memory_write", "memory_list", "memory_ingest_log", "get_budget", "task_create", "task_get", "task_list", "task_update", "task_check_stop", "task_archive",
+            expected = {"search_chunks", "pack_context", "pack_context_stepwise", "memory_search", "memory_write", "memory_list", "memory_ingest_log", "get_budget", "task_create", "task_get", "task_list", "task_check_stop",
                        "sim_doctor", "sim_run", "gen_spec_check", "gen_gate", "gen_register"}
             missing = expected - set(names)
             if missing:
                 raise SmokeError(f"tools/list missing {missing}; got {names}")
-            # H4: resume must never enter the model tool surface.
-            if "task_resume" in names:
-                raise SmokeError("task_resume must not be an MCP tool (H4)")
+            # H4/H9: write-side task tools never enter the model surface.
+            for forbidden in ("task_resume", "task_update", "task_archive"):
+                if forbidden in names:
+                    raise SmokeError(f"{forbidden} must not be an MCP tool (H9)")
             print(f"tools: {', '.join(names)}")
             schemas = {t["name"]: t for t in (listed.get("result") or {}).get("tools") or []}
             for tool_name in ("pack_context", "pack_context_stepwise", "get_budget"):
@@ -365,22 +366,11 @@ def run() -> int:
                 raise SmokeError(f"pack with task_id failed: {raw}")
             if "smoke: fix stretch" not in (task_pack.get("task_summary_text") or ""):
                 raise SmokeError(f"task summary missing from pack: {task_pack}")
-            updated, err, raw = _call_tool(
-                proc, "task_update",
-                {"task_id": "smoke-task", "result": "fail", "tool": "vcs",
-                 "failure_class": "stretch-timeout",
-                 "key_error": "STRETCH_TIMEOUT", "path": "dv/tb.sv",
-                 # JSON-encoded strings (loop-test degradation) must be
-                 # parsed server-side, not stored as approach text.
-                 "tried": json.dumps({"approach": "raise timeout",
-                                      "result": "fail"}),
-                 "rejected": json.dumps({"approach": "disable stretch",
-                                         "reason": "spec forbids"})}, 16)
-            if err or not (updated.get("current_failure") or {}).get("signature"):
-                raise SmokeError(f"task_update failed: {raw}")
-            if (updated.get("tried") or [{}])[-1].get("approach") != "raise timeout" \
-                    or (updated.get("rejected") or [{}])[-1].get("reason") != "spec forbids":
-                raise SmokeError(f"JSON-string delta not parsed: {raw}")
+            for forbidden in ("task_update", "task_archive", "task_resume"):
+                _, err, raw = _call_tool(
+                    proc, forbidden, {"task_id": "smoke-task"}, 16)
+                if not err:
+                    raise SmokeError(f"{forbidden} must be rejected (H9)")
             decision, err, raw = _call_tool(
                 proc, "task_check_stop", {"task_id": "smoke-task"}, 24)
             if err or decision.get("action") != "continue" \
@@ -395,22 +385,7 @@ def run() -> int:
                 {"query": "target clock stretching", "task_id": "no-such-task"}, 18)
             if not err or "task" not in raw.lower():
                 raise SmokeError(f"unknown task_id should error clearly: {raw}")
-            done, err, raw = _call_tool(
-                proc, "task_update",
-                {"task_id": "smoke-task", "status": "done", "result": "pass"}, 19)
-            if err or done.get("status") != "done":
-                raise SmokeError(f"task done update failed: {raw}")
-            archived, err, raw = _call_tool(
-                proc, "task_archive",
-                {"task_id": "smoke-task", "path": "doc/theory_of_operation.md",
-                 "start_line": 185, "end_line": 191}, 20)
-            if err or (archived.get("memory_item") or {}).get("memory_type") != "conclusion":
-                raise SmokeError(f"task_archive failed: {raw}")
-            if "claim_check" not in archived or \
-                    archived["claim_check"].get("status") not in (
-                        "ok", "warning", "unchecked"):
-                raise SmokeError(f"archive claim_check missing: {raw}")
-            print("task tools ok: create/pack-round/update/check-stop/list/archive, stop enforcement on, no resume tool")
+            print("task tools ok: create/pack-round/check-stop/list, stop enforcement on, no update/archive/resume tool (H9)")
 
             # A1 sim runner: doctor reports tools honestly; an
             # unregistered case is rejected; raw top is rejected;

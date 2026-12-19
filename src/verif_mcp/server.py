@@ -335,44 +335,6 @@ def _tool_schemas() -> list[dict[str, Any]]:
             },
         },
         {
-            "name": "task_update",
-            "description": (
-                "Apply a structured delta to a task (the model never edits the "
-                "state file directly): status, next_step, tried {approach, "
-                "result}, rejected {approach, reason}, memory_refs, and/or a "
-                "round outcome (result pass/fail plus "
-                "tool/failure_class/key_error/path for the failure "
-                "signature). Send tried/rejected as objects or arrays of "
-                "objects, not JSON-encoded strings (a JSON string is "
-                "tolerated and parsed; malformed JSON errors naming the "
-                "field). Recording an outcome never refuses; stopping is "
-                "judged at the round boundary by task_check_stop and "
-                "enforced by pack/sim_run refusing new work."
-            ),
-            "inputSchema": {
-                "type": "object",
-                "properties": {
-                    "task_id": {"type": "string"},
-                    "status": {"type": "string", "enum": ["active", "done", "abandoned"]},
-                    "tier": {"type": "string", "enum": ["lookup", "locate", "debug"]},
-                    "next_step": {"type": "string"},
-                    "stop_reason": {"type": "string"},
-                    "tried": {"description": "Object {approach, result}, array of objects/text, or plain text approach. Example: {\"approach\": \"raise timeout\", \"result\": \"fail\"}"},
-                    "rejected": {"description": "Object {approach, reason}, array of objects/text, or plain text approach. Example: {\"approach\": \"disable stretch\", \"reason\": \"spec forbids\"}"},
-                    "memory_refs": {"oneOf": [{"type": "string"}, {"type": "array", "items": {"type": "string"}}]},
-                    "result": {"type": "string", "enum": ["packed", "pass", "fail", "unknown"]},
-                    "signature": {"type": "string"},
-                    "tool": {"type": "string"},
-                    "failure_class": {"oneOf": [{"type": "string"}, {"type": "object"}, {"type": "array", "items": {"type": "string"}}]},
-                    "key_error": {"type": "string"},
-                    "path": {"type": "string"},
-                    "citation": {"type": "string"},
-                    "output_tokens": {"type": "integer"},
-                },
-                "required": ["task_id"],
-            },
-        },
-        {
             "name": "task_check_stop",
             "description": (
                 "Deterministic stop judgement for one task (debug-loop A5): "
@@ -394,33 +356,6 @@ def _tool_schemas() -> list[dict[str, Any]]:
                 "properties": {"task_id": {"type": "string"}},
                 "required": ["task_id"],
                 "additionalProperties": False,
-            },
-        },
-        {
-            "name": "task_archive",
-            "description": (
-                "Archive a done task's summary into verification memory as a "
-                "cited conclusion (path + line range required). A "
-                "deterministic claim spot check runs against the chunk "
-                "index (citation path/line range, claim-identifier overlap, "
-                "absence claims contradicted by the cited lines) and is "
-                "recorded as claim_check; warnings only mark the conclusion "
-                "claim_unverified, they never block archiving. Citation "
-                "existence does not prove the claim -- spot-check the claim "
-                "against the source before archiving. The state file is "
-                "kept and can be cleaned up."
-            ),
-            "inputSchema": {
-                "type": "object",
-                "properties": {
-                    "task_id": {"type": "string"},
-                    "path": {"type": "string"},
-                    "start_line": {"type": "integer"},
-                    "end_line": {"type": "integer"},
-                    "conclusion": {"type": "string"},
-                    "title": {"type": "string"},
-                },
-                "required": ["task_id", "path", "start_line", "end_line"],
             },
         },
         {
@@ -451,7 +386,7 @@ def _tool_schemas() -> list[dict[str, Any]]:
                 "the full log. With task_id, single-round sim limits "
                 "are pre-charged (budget_exhausted before running) and "
                 "only sim counters are written -- rounds stay with "
-                "the harness loop, so still task_update the outcome."
+                "the harness loop, the harness records the outcome out of band."
             ),
             "inputSchema": {
                 "type": "object",
@@ -687,10 +622,6 @@ def bind_tools(svc: VerifTools) -> dict[str, ToolHandler]:
         "task_check_stop": lambda args: svc.task_check_stop(
             task_id=args.get("task_id", "") or ""),
         "task_list": lambda args: svc.task_list(status=args.get("status")),
-        "task_update": lambda args: svc.task_update(
-            task_id=args.get("task_id", "") or "",
-            **{k: v for k, v in args.items() if k != "task_id"},
-        ),
         "sim_doctor": lambda args: _no_extra_args("sim_doctor", args)
         or svc.sim_doctor(),
         "sim_run": lambda args: _sim_run_args(svc, args),
@@ -704,14 +635,6 @@ def bind_tools(svc: VerifTools) -> dict[str, ToolHandler]:
             spec_id=args.get("spec_id", "") or "",
             verdict_source=args.get("verdict_source", "") or "",
             verdict_tb_id=args.get("verdict_tb_id", "") or ""),
-        "task_archive": lambda args: svc.task_archive(
-            task_id=args.get("task_id", "") or "",
-            path=args.get("path", "") or "",
-            start_line=args.get("start_line"),
-            end_line=args.get("end_line"),
-            conclusion=args.get("conclusion", "") or "",
-            title=args.get("title", "") or "",
-        ),
     }
 
 

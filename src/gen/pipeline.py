@@ -57,6 +57,10 @@ _RTL_DENY = [
      "force/bind/defparam in RTL"),
     (re.compile(r"\b\w+\.\w+\s*(?:<=|=)"), "hierarchical assignment"),
 ]
+# H5: waiver detection is comment-aware and separate from the
+# code-only denylist; exact pre-registered patterns only.
+_WAIVER_RE = re.compile(
+    r"verilator\s+lint_(off|save)|pragma\s+coverage\s+off", re.I)
 _TB_DENY = [
     (re.compile(r"\b(force|release|bind|defparam)\b"),
      "force/bind/defparam in generated TB"),
@@ -350,6 +354,9 @@ def _scan_artifacts(root: Path, spec: Spec) -> Stage:
         if not path.is_file():
             continue
         text = path.read_text(encoding="utf-8", errors="replace")
+        if _WAIVER_RE.search(text):
+            problems.append(f"{path.name}: waiver lint_off/lint_save "
+                            "attempt (lint:waiver_attempt)")
         code_only, no_comments = _strip_comments_and_strings(text)
         deny = _COMMON_DENY + (_RTL_DENY if kind == "rtl" else _TB_DENY)
         for pattern, label in deny:
@@ -594,11 +601,14 @@ def _gate_record(spec: Spec, stages: list[Stage]) -> dict[str, Any]:
         bad = failed or errored
         signature = (f"sigv1:gen_gate:{bad.status}:{spec.spec_id}:"
                      f"{bad.name}")
-    return {"spec_id": spec.spec_id, "module": spec.module,
+    record = {"spec_id": spec.spec_id, "module": spec.module,
             "status": status, "stages": _stage_record(stages),
             "signature": signature,
             "counts_as_pass": bool(status == "pass" and sim
                                    and sim.data.get("counts_as_pass"))}
+    from .loop import classify_gate
+    record["classification"] = classify_gate(record)
+    return record
 
 
 def gen_register(root: Path, spec_id: str, *, verdict_source: str,

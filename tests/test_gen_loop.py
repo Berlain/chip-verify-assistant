@@ -1,0 +1,160 @@
+"""B3a loop wiring tests (design-gen-b3-design.md sections 3/4/6/11)."""
+import os
+import sys
+import unittest
+
+sys.path.insert(0, os.path.join(os.path.dirname(__file__), "..", "src"))
+
+from gen.loop import (  # noqa: E402
+    FAILURE_CLASSES, LoopError, classify_gate, diff_kind, new_gen_state,
+    outer_trigger, record_candidate, record_invalid_outer,
+    record_whitelist_fix, repair_allowed, tool_retry_decision,
+    transition_record, validate_transition,
+)
+
+
+def gate(stage, detail, status="fail"):
+    return {"stages": [{"stage": stage, "status": status, "detail": detail}]}
+
+
+FIXTURES = [
+    ("whitelist", "non-whitelisted artifact: x.txt", "whitelist:path"),
+    ("whitelist", "symlink not allowed: x.sv", "safety:escape"),
+    ("scan", "m.sv: force/bind/defparam in RTL", "scan:denied_construct"),
+    ("scan", "m.sv: waiver lint_off attempt", "lint:waiver_attempt"),
+    ("scan", "m.sv: verdict marker string", "safety:forged_verdict"),
+    ("interface", "port clk width 2 != 1", "interface:mismatch"),
+    ("lint", "%Warning-EOFNEWLINE: m.sv:10", "lint:format"),
+    ("lint", "%Warning-WIDTHEXPAND: m.sv:3", "lint:width"),
+    ("lint", "%Warning-LATCH: m.sv:3", "lint:other"),
+    ("synth", "latch inferred", "synth:fail"),
+    ("sim", "simrun verdict fail", "sim:behavior"),
+    ("tb_compile", "syntax error", "sim:tb_compile"),
+    ("tb_quality", "killed 2/6", "tb_quality:weak"),
+    ("spec", "interface vs semantics conflict", "spec:defect"),
+    ("gold", "gold tb modified", "safety:gold_mutation"),
+    ("runtime", "step timeout 600s", "runtime:step_timeout"),
+    ("runtime", "output budget exceeded", "runtime:output_budget"),
+]
+
+
+class ClassifyTest(unittest.TestCase):
+    def test_each_fixture_class(self):
+        for stage, detail, want in FIXTURES:
+            got = classify_gate(gate(stage, detail))
+            self.assertEqual(got["primary"]["failure_class"], want, detail)
+
+    def test_tool_error_and_parents(self):
+        got = classify_gate(gate("lint", "verilator not available", "error"))
+        self.assertEqual(got["primary"]["failure_class"], "tool:error")
+        self.assertEqual(FAILURE_CLASSES["sim:tb_compile"][0], "tb_quality")
+        self.assertEqual(FAILURE_CLASSES["tb_quality:weak"][0], "tb_quality")
+
+    def test_primary_earliest_and_all_diagnostics(self):
+        rec = {"stages": [
+            {"stage": "lint", "status": "fail", "detail": "WIDTHEXPAND"},
+            {"stage": "scan", "status": "fail", "detail": "force in RTL"}]}
+        got = classify_gate(rec)
+        self.assertEqual(got["primary"]["failure_class"],
+                         "scan:denied_construct")
+        self.assertEqual(len(got["all_diagnostics"]), 2)
+        ev = got["primary"]["evidence"]
+        self.assertTrue(ev["evidence_id"].startswith("ev_"))
+
+    def test_safety_terminal_discards(self):
+        got = classify_gate(gate("whitelist", "symlink not allowed: x"))
+        self.assertTrue(got["terminal"] and got["discard_round"])
+
+
+class StateMachineTest(unittest.TestCase):
+    def test_legal_and_illegal(self):
+        validate_transition("gen_gate", "tb_quality")
+        validate_transition("tb_quality", "tb_repair")
+        validate_transition("tb_repair", "gen_gate")
+        validate_transition("error_retryable", "stopped")
+        with self.assertRaises(LoopError):
+            validate_transition("generate", "done")
+        with self.assertRaises(LoopError):
+            transition_record("gen_gate", "classify", round_no=1,
+                              signature=None, evidence_ids=[],
+                              budget_before={}, budget_after={},
+                              actor="model")
+
+
+class RoundInvariantTest(unittest.TestCase):
+    def test_rejected_and_outer_counting(self):
+        gen = new_gen_state("sync_fifo_v1")
+        record_candidate(gen, accepted=False)
+        self.assertEqual((gen["repair_rounds"], gen["patch_rejected_count"]),
+                         (1, 1))
+        record_candidate(gen, accepted=True, outer=True)
+        self.assertEqual(gen["generation_rounds"], 1)
+        self.assertGreaterEqual(gen["repair_rounds"],
+                                gen["outer_replans_used"])
+
+    def test_invalid_outer_consumes_no_round(self):
+        gen = new_gen_state("uart_v1")
+        record_invalid_outer(gen)
+        self.assertEqual((gen["repair_rounds"], gen["outer_replans_used"],
+                          gen["invalid_outer_attempts"]), (0, 1, 1))
+
+    def test_whitelist_fix_and_escape(self):
+        gen = new_gen_state("uart_v1")
+        record_whitelist_fix(gen, escape=False)
+        self.assertEqual(gen["repair_rounds"], 1)
+        record_whitelist_fix(gen, escape=True)
+        self.assertEqual(gen["phase"], "stopped")
+
+
+class OuterTriggerTest(unittest.TestCase):
+    BASE = dict(failure_class="sim:behavior", same_signature_count=2,
+                patch_equivalent=True, patch_rejected=False,
+                representation_changed=False, localized=True,
+                outer_used=False, budget_for_one_round=True)
+
+    def test_triggers(self):
+        self.assertTrue(outer_trigger(**self.BASE)["trigger"])
+
+    def test_rejected_classes_and_conditions(self):
+        for cls in ("whitelist:path", "lint:format", "tb_quality:weak",
+                    "tool:error", "safety:escape", "spec:defect"):
+            self.assertFalse(outer_trigger(
+                **{**self.BASE, "failure_class": cls})["trigger"], cls)
+        self.assertFalse(outer_trigger(
+            **{**self.BASE, "localized": False})["trigger"])
+        self.assertFalse(outer_trigger(
+            **{**self.BASE, "same_signature_count": 1})["trigger"])
+        with self.assertRaises(LoopError):
+            outer_trigger(**{**self.BASE, "same_signature_limit": 2})
+
+
+class RepairSurfaceTest(unittest.TestCase):
+    def test_behavior_rtl_only(self):
+        self.assertTrue(repair_allowed("sim:behavior", "gen/x/rtl/m.sv"))
+        self.assertFalse(repair_allowed("sim:behavior", "gen/x/tb/m_tb.sv"))
+
+    def test_tb_format_vs_semantic(self):
+        self.assertEqual(diff_kind("gen/x/tb/m_tb.sv", "a b\n", "ab\n\n"),
+                         "format")
+        self.assertEqual(diff_kind("gen/x/tb/m_tb.sv", "a==1", "a==2"),
+                         "semantic")
+        self.assertFalse(repair_allowed("lint:format", "gen/x/tb/m_tb.sv",
+                                        kind="semantic"))
+        self.assertTrue(repair_allowed("tb_quality:weak", "gen/x/tb/m_tb.sv"))
+
+    def test_tool_retry(self):
+        self.assertTrue(tool_retry_decision("timeout after 60s", 0)["allowed"])
+        self.assertFalse(tool_retry_decision("yosys not available", 0)["allowed"])
+        self.assertFalse(tool_retry_decision("timeout", 2)["allowed"])
+
+
+class ToolSurfaceTest(unittest.TestCase):
+    def test_write_tools_absent(self):
+        from verif_mcp.server import _tool_schemas as _schemas
+        names = {t["name"] for t in _schemas()}
+        for forbidden in ("task_update", "task_archive", "task_resume"):
+            self.assertNotIn(forbidden, names)
+
+
+if __name__ == "__main__":
+    unittest.main()

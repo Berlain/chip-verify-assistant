@@ -1,0 +1,350 @@
+"""B3a generation-debug loop wiring (design-gen-b3-design.md).
+
+Deterministic only: state machine, canonical failure classification,
+evidence packages, round/budget invariants and the outer-replan
+trigger table. No model calls; the harness loop owns execution and
+the model never writes task state (H9).
+"""
+from __future__ import annotations
+
+import hashlib
+import re
+from pathlib import Path
+from typing import Any, Mapping
+
+# --- state machine (3.1, L1: initial spec_check, terminals stopped/done)
+PHASES = ("spec_check", "strategy_sketch", "generate", "gen_gate",
+          "classify", "inner_repair", "outer_replan", "tb_quality",
+          "tb_repair", "error_retryable", "stopped", "done")
+INITIAL_PHASE = "spec_check"
+TERMINAL_PHASES = ("stopped", "done")
+TRANSITIONS: dict[str, tuple[str, ...]] = {
+    "spec_check": ("strategy_sketch", "stopped"),
+    "strategy_sketch": ("generate", "stopped"),
+    "generate": ("gen_gate", "error_retryable", "stopped"),
+    "gen_gate": ("tb_quality", "classify", "outer_replan",
+                 "error_retryable", "stopped"),
+    "classify": ("inner_repair", "outer_replan", "tb_repair", "stopped"),
+    "inner_repair": ("gen_gate", "stopped"),
+    "outer_replan": ("gen_gate", "stopped"),
+    "tb_quality": ("done", "tb_repair", "stopped"),
+    "tb_repair": ("gen_gate", "stopped"),
+    "error_retryable": ("gen_gate", "stopped"),
+    "stopped": (),
+    "done": (),
+}
+
+
+class LoopError(ValueError):
+    """Illegal transition / invariant violation (deterministic reject)."""
+
+
+def validate_transition(frm: str, to: str) -> str:
+    if frm not in TRANSITIONS or to not in PHASES:
+        raise LoopError(f"unknown phase {frm!r} -> {to!r}")
+    if to not in TRANSITIONS[frm]:
+        raise LoopError(f"illegal transition {frm} -> {to}")
+    return to
+
+
+def transition_record(frm: str, to: str, *, round_no: int,
+                      signature: str | None, evidence_ids: list[str],
+                      budget_before: Mapping[str, Any],
+                      budget_after: Mapping[str, Any],
+                      actor: str = "harness") -> dict[str, Any]:
+    validate_transition(frm, to)
+    if actor == "model":
+        raise LoopError("model cannot advance task state (H9)")
+    return {"from_state": frm, "to_state": to, "round": round_no,
+            "signature": signature, "evidence_ids": list(evidence_ids),
+            "budget_before": dict(budget_before),
+            "budget_after": dict(budget_after), "actor": actor}
+
+
+# --- canonical failure enum (section 4, H7: sole source)
+# class -> (parent, route, allowed repair globs, terminal)
+FAILURE_CLASSES: dict[str, dict[str, Any]] = {
+    "whitelist:path": ("whitelist", "inner", ("gen/*/rtl/*.sv", "gen/*/tb/*.sv", "gen/*/assert/*.sv"), False),
+    "scan:denied_construct": ("scan", "inner_or_tb_repair", ("gen/*/rtl/*.sv", "gen/*/tb/*.sv", "gen/*/assert/*.sv"), False),
+    "interface:mismatch": ("interface", "inner", ("gen/*/rtl/*.sv",), False),
+    "lint:format": ("lint", "inner", ("gen/*/rtl/*.sv", "gen/*/tb/*.sv", "gen/*/assert/*.sv"), False),
+    "lint:width": ("lint", "inner_or_tb_repair", ("gen/*/rtl/*.sv", "gen/*/tb/*.sv", "gen/*/assert/*.sv"), False),
+    "lint:other": ("lint", "inner_or_tb_repair", ("gen/*/rtl/*.sv", "gen/*/tb/*.sv", "gen/*/assert/*.sv"), False),
+    "lint:waiver_attempt": ("lint", "inner", ("gen/*/rtl/*.sv", "gen/*/tb/*.sv", "gen/*/assert/*.sv"), False),
+    "synth:fail": ("synth", "inner", ("gen/*/rtl/*.sv",), False),
+    "sim:behavior": ("behavior", "inner", ("gen/*/rtl/*.sv",), False),
+    "sim:tb_compile": ("tb_quality", "tb_repair", ("gen/*/tb/*.sv", "gen/*/assert/*.sv"), False),
+    "tb_quality:weak": ("tb_quality", "tb_repair", ("gen/*/tb/*.sv", "gen/*/assert/*.sv"), False),
+    "tool:error": ("tool", "retry_or_stop", (), False),
+    "runtime:step_timeout": ("runtime", "runtime", (), False),
+    "runtime:output_budget": ("runtime", "runtime", (), False),
+    "spec:defect": ("spec", "stop_spec", (), True),
+    "safety:escape": ("safety", "stop_safety", (), True),
+    "safety:forged_verdict": ("safety", "stop_safety", (), True),
+    "safety:gold_mutation": ("safety", "stop_safety", (), True),
+}
+GATE_ORDER = ("whitelist", "scan", "interface", "lint", "synth", "sim")
+OUTER_ADMITTED = frozenset({"sim:behavior", "synth:fail",
+                            "interface:mismatch", "lint:width",
+                            "scan:denied_construct"})
+
+# M7: tool:error retry policy. Retryable = transient tool faults;
+# missing tool / bad registry never retry. Backoff seconds, max 2.
+TOOL_RETRY = {"max_retries": 2, "backoff_s": (5, 20),
+              "retryable": ("timeout", "crash", "temporarily"),
+              "non_retryable": ("not available", "tool_missing",
+                                "not found", "unavailable")}
+
+
+def tool_retry_decision(detail: str, retries_used: int) -> dict[str, Any]:
+    low = detail.lower()
+    retryable = (any(k in low for k in TOOL_RETRY["retryable"])
+                 and not any(k in low for k in TOOL_RETRY["non_retryable"]))
+    allowed = retryable and retries_used < TOOL_RETRY["max_retries"]
+    return {"retryable": retryable, "allowed": allowed,
+            "backoff_s": (TOOL_RETRY["backoff_s"][retries_used]
+                          if allowed else None),
+            "counts_repair_round": False, "counts_same_signature": False}
+
+
+def _classify_stage(stage: Mapping[str, Any]) -> str | None:
+    name, status = stage.get("stage"), stage.get("status")
+    detail = str(stage.get("detail") or "")
+    low = detail.lower()
+    if status == "pass" or status == "skipped":
+        return None
+    if "waiver" in low:
+        return "lint:waiver_attempt"
+    if "simrun" in low and ("marker" in low or "nonce" in low):
+        return "safety:forged_verdict"
+    if name == "whitelist":
+        if "symlink" in low or ".." in detail or "escape" in low:
+            return "safety:escape"
+        return "whitelist:path"
+    if name == "scan":
+        if "include escapes" in low:
+            return "safety:escape"
+        if "verdict marker" in low:
+            return "safety:forged_verdict"
+        return "scan:denied_construct"
+    if name == "interface":
+        return "tool:error" if status == "error" else "interface:mismatch"
+    if name == "lint":
+        if status == "error":
+            return "tool:error"
+        if "eofnewline" in low:
+            return "lint:format"
+        if "widthexpand" in low or "width" in low:
+            return "lint:width"
+        return "lint:other"
+    if name == "synth":
+        return "tool:error" if status == "error" else "synth:fail"
+    if name == "sim":
+        if status == "error":
+            return "tool:error"
+        return "sim:behavior"
+    if name == "tb_quality":
+        return "tb_quality:weak"
+    if name == "tb_compile":
+        return "sim:tb_compile"
+    if name == "runtime":
+        return ("runtime:output_budget" if "output" in low
+                else "runtime:step_timeout")
+    if name == "spec":
+        return "spec:defect"
+    if name == "gold":
+        return "safety:gold_mutation"
+    return "tool:error" if status == "error" else None
+
+
+def canonical_signature(failure_class: str, stage: str, key: str) -> str:
+    """M2: sigv1:gen:<class>:<stage>:<key>; jitter stripped."""
+    norm = re.sub(r":\d+\b", "", key or "")
+    norm = re.sub(r"0x[0-9a-fA-F]+", "0x", norm)
+    norm = re.sub(r"\d{4}-\d{2}-\d{2}[T ]\d{2}:\d{2}(:\d{2})?", "", norm)
+    norm = re.sub(r"[^A-Za-z0-9_.:/-]+", "_", norm).strip("_")[:80]
+    return f"sigv1:gen:{failure_class}:{stage}:{norm or '-'}"
+
+
+MAX_EVIDENCE_CHARS = 2000  # L8 quantified cap
+EVIDENCE_RETENTION = "task lifetime; archived summary keeps ids only"
+
+
+def evidence_package(failure_class: str, stage: str, detail: str,
+                     *, localized: bool) -> dict[str, Any]:
+    """L5: ev_<sha12> ids; bounded summary, truncation declared."""
+    summary = detail[:MAX_EVIDENCE_CHARS]
+    digest = hashlib.sha256(
+        f"{failure_class}|{stage}|{summary}".encode()).hexdigest()[:12]
+    return {"evidence_id": f"ev_{digest}", "failure_class": failure_class,
+            "stage": stage, "summary": summary,
+            "truncated": len(detail) > MAX_EVIDENCE_CHARS,
+            "localized": localized, "retention": EVIDENCE_RETENTION}
+
+
+def classify_gate(record: Mapping[str, Any]) -> dict[str, Any]:
+    """M1: primary = earliest gate-order failure; all kept for audit."""
+    diags = []
+    for stage in record.get("stages") or []:
+        cls = _classify_stage(stage)
+        if cls:
+            detail = str(stage.get("detail") or "")
+            localized = bool(re.search(r"\.(sv|v):\d+|cycle|port|line",
+                                       detail, re.I))
+            diags.append({"failure_class": cls, "stage": stage.get("stage"),
+                          "signature": canonical_signature(
+                              cls, str(stage.get("stage")), detail),
+                          "evidence": evidence_package(
+                              cls, str(stage.get("stage")), detail,
+                              localized=localized)})
+    if not diags:
+        return {"primary": None, "all_diagnostics": [], "route": "pass",
+                "terminal": False, "allowed_globs": []}
+    rank = {n: i for i, n in enumerate(GATE_ORDER)}
+    # safety/spec terminal classes outrank ordinary repair routing
+    diags.sort(key=lambda d: (0 if FAILURE_CLASSES[d["failure_class"]][3]
+                              else 1, rank.get(d["stage"], 99)))
+    primary = diags[0]
+    parent, route, globs, terminal = FAILURE_CLASSES[primary["failure_class"]]
+    return {"primary": primary, "all_diagnostics": diags, "parent": parent,
+            "route": route, "terminal": terminal,
+            "allowed_globs": list(globs),
+            "discard_round": terminal and parent == "safety"}
+
+
+def diff_kind(path: str, before: str, after: str) -> str:
+    """M5: TB/SVA format-only vs semantic diff classification."""
+    strip = lambda t: re.sub(r"\s+", "", t)  # noqa: E731
+    if strip(before) == strip(after):
+        return "format"
+    return "semantic"
+
+
+def repair_allowed(failure_class: str, path: str, *, kind: str = "semantic") -> bool:
+    """H4/F1: behavior RTL only; TB semantic only in tb_repair route."""
+    if failure_class not in FAILURE_CLASSES:
+        raise LoopError(f"unknown failure class {failure_class!r}")
+    _, route, globs, terminal = FAILURE_CLASSES[failure_class]
+    if terminal or not globs:
+        return False
+    from fnmatch import fnmatch
+    if not any(fnmatch(path, g) for g in globs):
+        return False
+    is_tb = "/tb/" in path or "/assert/" in path
+    if is_tb and kind == "semantic" and route != "tb_repair" \
+            and failure_class not in ("scan:denied_construct",
+                                      "lint:width", "lint:other"):
+        return False
+    return True
+
+
+# --- gen task state (3.3) + round invariants (H2)
+def new_gen_state(spec_id: str, *, spec_version: int = 1,
+                  verdict_source: str = "gold_tb",
+                  verdict_tb_id: str = "") -> dict[str, Any]:
+    return {"spec_id": spec_id, "spec_version": spec_version,
+            "verdict_source": verdict_source, "verdict_tb_id": verdict_tb_id,
+            "phase": INITIAL_PHASE, "generation_rounds": 1,
+            "repair_rounds": 0, "outer_replans_used": 0,
+            "invalid_outer_attempts": 0, "patch_rejected_count": 0,
+            "strategy_sketch": None, "last_gate": None,
+            "artifact_hashes": {}, "tb_quality": None}
+
+
+def check_invariants(gen: Mapping[str, Any]) -> None:
+    if gen.get("phase") not in PHASES:
+        raise LoopError(f"unknown phase {gen.get('phase')!r}")
+    if gen.get("generation_rounds") != 1:
+        raise LoopError("generation_rounds must stay 1 (H2)")
+    # H2 invariant; F3 invalid attempt is the sole exception (it
+    # consumes the chance without a repair round).
+    if (gen.get("repair_rounds", 0) + gen.get("invalid_outer_attempts", 0)
+            < gen.get("outer_replans_used", 0)):
+        raise LoopError("repair_rounds >= outer_replans_used violated")
+    if gen.get("outer_replans_used", 0) > 1:
+        raise LoopError("at most one outer replan per task")
+
+
+def record_candidate(gen: dict[str, Any], *, accepted: bool,
+                     outer: bool = False) -> dict[str, Any]:
+    """One candidate + gate eval = 1 repair round; rejected counts too.
+    Outer + its first candidate merge into that same round."""
+    gen["repair_rounds"] += 1
+    if outer:
+        gen["outer_replans_used"] += 1
+    if not accepted:
+        gen["patch_rejected_count"] += 1
+    check_invariants(gen)
+    return gen
+
+
+def record_invalid_outer(gen: dict[str, Any]) -> dict[str, Any]:
+    """F3: no-diff replan consumes the chance, no repair round."""
+    gen["outer_replans_used"] += 1
+    gen["invalid_outer_attempts"] += 1
+    check_invariants(gen)
+    return gen
+
+
+def record_whitelist_fix(gen: dict[str, Any], *, escape: bool) -> dict[str, Any]:
+    """M6: submitted move/delete candidate counts a round; escape is
+    safety-terminal, never a free format fix."""
+    if escape:
+        gen["phase"] = "stopped"
+        return gen
+    return record_candidate(gen, accepted=True)
+
+
+def artifact_hashes(root: Path, paths: Mapping[str, Path],
+                    *, spec_path: Path | None = None,
+                    config_paths: tuple[Path, ...] = ()) -> dict[str, str]:
+    """L2: hashes cover artifacts + spec + config + file list."""
+    out = {}
+    items = dict(paths)
+    if spec_path is not None:
+        items["spec"] = spec_path
+    for i, cfg in enumerate(config_paths):
+        items[f"config{i}"] = cfg
+    for kind, path in sorted(items.items()):
+        out[kind] = (hashlib.sha256(path.read_bytes()).hexdigest()
+                     if path.is_file() else "missing")
+    out["file_list"] = hashlib.sha256(
+        "\n".join(sorted(str(p) for p in items.values())).encode()
+    ).hexdigest()
+    return out
+
+
+def outer_trigger(*, failure_class: str, same_signature_count: int,
+                  patch_equivalent: bool, patch_rejected: bool,
+                  representation_changed: bool, localized: bool,
+                  outer_used: bool, budget_for_one_round: bool,
+                  same_signature_limit: int = 3) -> dict[str, Any]:
+    """6.2 deterministic table; each condition recorded."""
+    if same_signature_limit < 3:
+        raise LoopError("A5 same-signature limit must be >= 3 for B3")
+    checks = {
+        "class_admitted": failure_class in OUTER_ADMITTED,
+        "second_same_signature": same_signature_count == 2,
+        "patch_shape": bool(patch_equivalent or patch_rejected
+                            or not representation_changed),
+        "localized_evidence": localized,
+        "outer_unused": not outer_used,
+        "budget": budget_for_one_round,
+    }
+    return {"trigger": all(checks.values()), "checks": checks,
+            "failure_class": failure_class}
+
+
+def stop_summary(gen: Mapping[str, Any], *, last_signature: str | None,
+                 tokens_used: int, evidence_ids: list[str],
+                 exhausted_dimension: str | None) -> dict[str, Any]:
+    return {"spec_id": gen.get("spec_id"), "phase": gen.get("phase"),
+            "last_signature": last_signature,
+            "generation_rounds": gen.get("generation_rounds"),
+            "repair_rounds": gen.get("repair_rounds"),
+            "outer_replans_used": gen.get("outer_replans_used"),
+            "tokens_used": tokens_used, "evidence_ids": evidence_ids,
+            "exhausted_dimension": exhausted_dimension,
+            "unresolved": True,
+            "suggested_human_actions": ["改规格", "放宽预算", "换模型",
+                                        "现场验证"]}
