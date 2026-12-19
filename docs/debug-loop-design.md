@@ -27,7 +27,9 @@ claim-check、ci.yml 15 模块门禁、使用指南已合并）。云端探索�
 - 芯片设计生成（规格→RTL/TB/断言）：执行链与评测地基先行，生成正确率
   基线未测，不立项。
 - 后端综合/布局布线：闭环跑稳定后再考虑（艾伦既定顺序）。
-- VCS/Verdi 兼容、UVM/dvsim 替代：opensim 文档已明确不是，本设计不改变。
+- VCS/Verdi 兼容：见附录 `docs/debug-loop-design-appendix-vcs-traceweave.md`
+  （企业现场 VCS+Verdi+TraceWeave 兼容评估，执行器与判定信任边界按附录
+  契约修订）；UVM/dvsim 替代仍为非目标，opensim 文档已明确不是。
 - 云端结果结转为现场验收：云端 qwen 与现场 vLLM qwen4-35b-A3B 不等价，
   一切云端指标标注来源。
 
