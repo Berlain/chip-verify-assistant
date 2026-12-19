@@ -293,15 +293,68 @@ def _check_whitelist(root: Path, spec: Spec) -> Stage:
                  "artifacts within positive whitelist and line limits")
 
 
+def _strip_comments_and_strings(text: str) -> tuple[str, str]:
+    """Return (code-only, comments-stripped) views of SystemVerilog.
+
+    Denylist patterns must match constructs, not prose: B2 showed
+    comments like "no bind" / "after reset release" and $error
+    strings like "did not force outputs" tripping the scan. The
+    code-only view blanks comments and string contents; the second
+    view blanks only comments so `include paths stay checkable.
+    Blanking preserves length and newlines. Unterminated comment or
+    string blanks to end of text (fail-closed for scanning).
+    """
+    code: list[str] = []
+    no_comments: list[str] = []
+    i, n = 0, len(text)
+    while i < n:
+        pair = text[i:i + 2]
+        if pair == "//":
+            j = text.find("\n", i)
+            j = n if j < 0 else j
+            blank = " " * (j - i)
+            code.append(blank)
+            no_comments.append(blank)
+            i = j
+        elif pair == "/*":
+            j = text.find("*/", i + 2)
+            j = n if j < 0 else j + 2
+            blank = "".join(c if c == "\n" else " " for c in text[i:j])
+            code.append(blank)
+            no_comments.append(blank)
+            i = j
+        elif text[i] == '"':
+            j = i + 1
+            while j < n:
+                if text[j] == "\\":
+                    j += 2
+                    continue
+                if text[j] in '"\n':
+                    break
+                j += 1
+            j = min(j + 1, n) if j < n and text[j] == '"' else j
+            code.append("".join(c if c == "\n" else " "
+                                for c in text[i:j]))
+            no_comments.append(text[i:j])
+            i = j
+        else:
+            code.append(text[i])
+            no_comments.append(text[i])
+            i += 1
+    return "".join(code), "".join(no_comments)
+
+
 def _scan_artifacts(root: Path, spec: Spec) -> Stage:
     problems: list[str] = []
     for kind, path in artifact_paths(root, spec).items():
         if not path.is_file():
             continue
         text = path.read_text(encoding="utf-8", errors="replace")
+        code_only, no_comments = _strip_comments_and_strings(text)
         deny = _COMMON_DENY + (_RTL_DENY if kind == "rtl" else _TB_DENY)
         for pattern, label in deny:
-            for match in pattern.finditer(text):
+            haystack = no_comments if label == "include" else code_only
+            for match in pattern.finditer(haystack):
                 if label == "include":
                     inc = match.group(1)
                     if "/" in inc or "\\" in inc or ".." in inc:
