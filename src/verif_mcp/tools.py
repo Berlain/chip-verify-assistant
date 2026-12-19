@@ -650,6 +650,9 @@ class VerifTools:
         }
 
     # --- Stage 6 task state + A5 stop enforcement ---
+    # H9 (B3a): task_update/task_archive/task_resume are harness/CLI
+    # only and deliberately absent from the MCP model tool surface;
+    # the service methods remain for harness/CLI callers.
     # task_check_stop judges; the harness loop executes the stop.
     # There is deliberately no task_resume here (H4): resume is a
     # human CLI / out-of-band action, never a model tool.
