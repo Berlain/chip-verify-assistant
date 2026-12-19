@@ -2,6 +2,8 @@
 // After a matching-address ACK, stretch_o must go high, then clear
 // after STRETCH_CYCLES, without a timeout.
 module tb_clock_stretch;
+  integer simrun_checks = 0;
+  integer simrun_errors = 0;
   logic clk, rst_n, scl_i, sda_i, sda_oe, stretch_o, timeout_o, busy_o, ack_ok_o;
   logic [7:0] last_byte_o;
   logic acked;
@@ -34,7 +36,7 @@ module tb_clock_stretch;
     i2c_sample_ack(acked);
     if (!acked) begin
       $display("[OPENSIM] ERROR @ %0t: expected ACK before stretch", $time);
-      $display("[OPENSIM] FAIL test_clock_stretch");
+      simrun_errors = simrun_errors + 1; $display("[OPENSIM] FAIL test_clock_stretch");
       #20 $finish;
     end
     seen_stretch = 1'b0;
@@ -50,33 +52,33 @@ module tb_clock_stretch;
              $time, seen_stretch, hold_cycles, timeout_o);
     if (!seen_stretch) begin
       $display("[OPENSIM] ERROR @ %0t: stretch_o never asserted after ACK", $time);
-      $display("[OPENSIM] FAIL test_clock_stretch");
+      simrun_errors = simrun_errors + 1; $display("[OPENSIM] FAIL test_clock_stretch");
       #20 $finish;
     end
     if (stretch_o) begin
       $display("[OPENSIM] ERROR @ %0t: stretch_o still high after wait", $time);
-      $display("[OPENSIM] FAIL test_clock_stretch");
+      simrun_errors = simrun_errors + 1; $display("[OPENSIM] FAIL test_clock_stretch");
       #20 $finish;
     end
     if (timeout_o) begin
       $display("[OPENSIM] ERROR @ %0t: timeout_o set, but stretch was under limit", $time);
-      $display("[OPENSIM] FAIL test_clock_stretch");
+      simrun_errors = simrun_errors + 1; $display("[OPENSIM] FAIL test_clock_stretch");
       #20 $finish;
     end
     if (hold_cycles < 4 || hold_cycles > 16) begin
       $display("[OPENSIM] ERROR @ %0t: unexpected stretch length %0d", $time, hold_cycles);
-      $display("[OPENSIM] FAIL test_clock_stretch");
+      simrun_errors = simrun_errors + 1; $display("[OPENSIM] FAIL test_clock_stretch");
       #20 $finish;
     end
     i2c_stop();
-    $display("[OPENSIM] PASS test_clock_stretch");
+    simrun_checks = simrun_checks + 1; $display("[OPENSIM] PASS test_clock_stretch");
     #20 $finish;
   end
 
   initial begin
     #100000;
     $display("[OPENSIM] ERROR @ %0t: timeout, test did not finish", $time);
-    $display("[OPENSIM] FAIL test_clock_stretch");
+    simrun_errors = simrun_errors + 1; $display("[OPENSIM] FAIL test_clock_stretch");
     $finish;
   end
 endmodule

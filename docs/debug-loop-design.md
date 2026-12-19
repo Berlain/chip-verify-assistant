@@ -1,6 +1,6 @@
 # 芯片调试闭环设计稿（方向 A）
 
-状态：设计稿，已吸收审查意见并确认决策。A1 仿真运行器已实施（`src/simrun/` + MCP `sim_run`/`sim_doctor` + CLI，M2 路径守卫、M3 system task 白名单、M4 相对路径/句柄随 A1 落地；M6 随 A6、M7 opensim 衔接未做）。注入 bug 题集已实施（`questions/` 18 题 + `simrun.questions` 有效性门槛；第 8 节切分中题集原列 A3，实际按 A2 推进，opensim 迁移仍待做）。其余按第 8 节 PR 切分实施。
+状态：设计稿，已吸收审查意见并确认决策。A1 仿真运行器已实施（`src/simrun/` + MCP `sim_run`/`sim_doctor` + CLI，M2 路径守卫、M3 system task 白名单、M4 相对路径/句柄随 A1 落地；M6 随 A6；M5 patch 原子性与 M7 opensim 迁移已实施，见下）。注入 bug 题集已实施（`questions/` 18 题 + `simrun.questions` 有效性门槛；第 8 节切分中题集原列 A3，实际按 A2 推进，opensim 金测试已注册为 simrun i2c_lite case、regress 默认走 simrun，closed-loop 冻结并加 DeprecationWarning）。其余按第 8 节 PR 切分实施。
 基线：仓库 main `634d30e`（预算分档阶段 1–6、PR #12 容错解析与
 claim-check、ci.yml 15 模块门禁、使用指南已合并）。云端探索，公开语料；
 公司材料不进云端。

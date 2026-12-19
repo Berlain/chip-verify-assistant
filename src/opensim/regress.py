@@ -8,7 +8,7 @@ from pathlib import Path
 from ingest.memory import MemoryStore
 
 from .paths import GOLDEN_TESTS, assert_not_default_memory, fixture_memory_path, repo_root
-from .run import SimResult, run_test
+from .run import SimResult, run_test, run_test_simrun
 
 
 @dataclass
@@ -84,20 +84,26 @@ def run_regress(
     trace: bool = False,
     memory: Path | None = None,
     ingest_fails: bool = False,
+    via_simrun: bool = True,
 ) -> RegressReport:
     root = root or repo_root()
     tests = list(tests or GOLDEN_TESTS)
     report = RegressReport()
     memory_path = Path(memory) if memory else fixture_memory_path(root)
     for name in tests:
-        result = run_test(
-            name,
-            dut=dut,
-            work_dir=work_dir,
-            root=root,
-            trace=trace,
-            extract_wave=trace,
-        )
+        if via_simrun and dut is None and not trace:
+            # M7: golden regress runs through simrun by default;
+            # DUT overrides / trace keep the legacy direct path.
+            result = run_test_simrun(name, root=root)
+        else:
+            result = run_test(
+                name,
+                dut=dut,
+                work_dir=work_dir,
+                root=root,
+                trace=trace,
+                extract_wave=trace,
+            )
         report.results.append(result)
         if ingest_fails and not result.passed:
             report.ingested.append(ingest_failure(result, memory_path, root=root))

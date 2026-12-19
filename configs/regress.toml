@@ -120,3 +120,42 @@ top = "tb_uart"
 test = "uart_smoke"
 timeout_cap_s = 120
 log_policy = "raw"
+
+# Opensim golden tests migrated to simrun (M7): same DUT/TBs, now with
+# registered case/test ids, nonce three-way verdict and task accounting.
+# TBs expose simrun_checks/simrun_errors alongside the [OPENSIM] lines.
+[cases.i2c_lite]
+description = "Opensim i2c_lite_target golden tests (M7 migration)"
+sources = ["sim/rtl/i2c_lite_target.sv"]
+
+[cases.i2c_lite.tests.test_addr_ack]
+tool = "verilator"
+top = "tb_addr_ack"
+test = "test_addr_ack"
+timeout_cap_s = 120
+log_policy = "raw"
+sources = ["sim/tb/tb_addr_ack.sv"]
+
+[cases.i2c_lite.tests.test_nack_unknown_addr]
+tool = "verilator"
+top = "tb_nack_unknown_addr"
+test = "test_nack_unknown_addr"
+timeout_cap_s = 120
+log_policy = "raw"
+sources = ["sim/tb/tb_nack_unknown_addr.sv"]
+
+[cases.i2c_lite.tests.test_clock_stretch]
+tool = "verilator"
+top = "tb_clock_stretch"
+test = "test_clock_stretch"
+timeout_cap_s = 120
+log_policy = "raw"
+sources = ["sim/tb/tb_clock_stretch.sv"]
+
+[cases.i2c_lite.tests.test_stretch_timeout]
+tool = "verilator"
+top = "tb_stretch_timeout"
+test = "test_stretch_timeout"
+timeout_cap_s = 120
+log_policy = "raw"
+sources = ["sim/tb/tb_stretch_timeout.sv"]

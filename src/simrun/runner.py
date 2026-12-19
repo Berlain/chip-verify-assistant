@@ -48,6 +48,7 @@ from typing import Any, Mapping
 from ingest.logs import ParsedEvent, ParsedLog, classify_parsed_log
 from ingest.tasks import BudgetExhaustedError, TaskStore, failure_signature
 
+from .patchstack import PatchError, PatchStack
 from .registry import (
     RegisteredTest,
     SimError,
@@ -151,6 +152,7 @@ class SimResult:
     parsed: dict[str, Any] = field(default_factory=dict)
     error: str = ""
     budget: dict[str, Any] = field(default_factory=dict)
+    patch: dict[str, Any] = field(default_factory=dict)
 
     def to_record(self) -> dict[str, Any]:
         return {
@@ -174,6 +176,7 @@ class SimResult:
             "parsed": self.parsed,
             "error": self.error,
             "budget": self.budget,
+            "patch": self.patch,
         }
 
 
@@ -461,6 +464,9 @@ def run_sim(
     work_root: Path,
     task_store: TaskStore | None = None,
     environ: Mapping[str, str] | None = None,
+    patch_stack: PatchStack | None = None,
+    candidate_patch: Mapping[str, str] | None = None,
+    patch_round: int = 0,
 ) -> SimResult:
     """Run one registered test. Registry/request errors raise SimError;
     run outcomes (including tool_missing/budget_exhausted) are results.
@@ -509,10 +515,44 @@ def run_sim(
             result.budget = exc.info
             return result
 
+    # M5 patch atomicity (harness-side only; never in the model-facing
+    # SimRequest): the work copy is rebuilt from clean baseline +
+    # accepted stack. A candidate is validated/replayed on a throwaway
+    # overlay first; failure discards the whole round with no sim
+    # conclusion and the stack untouched. A candidate that runs and
+    # passes is accepted into the stack; any other outcome discards it.
+    overlay: dict[str, str] = {}
+    baseline: dict[str, str] = {}
+    allowed: set[str] = set()
+    if patch_stack is not None or candidate_patch:
+        for rel_src in reg.sources:
+            if rel_src.endswith((".v", ".sv")) and \
+                    not Path(rel_src).name.startswith("tb_"):
+                allowed.add(rel_src)
+                src_path = resolve_under_root(root, rel_src, "sources")
+                if src_path.is_file():
+                    baseline[rel_src] = src_path.read_text(
+                        encoding="utf-8", errors="replace")
+        stack = patch_stack or PatchStack(
+            path=work_dir / "patch-stack.json")
+        try:
+            overlay = stack.try_candidate(
+                candidate_patch or {}, baseline=baseline,
+                allowed_paths=allowed) if candidate_patch \
+                else stack.overlay()
+        except PatchError as exc:
+            result.status = "error"
+            result.error = f"patch candidate discarded (M5): {exc}"
+            result.patch = {"candidate": "discarded", **stack.summary()}
+            (work_dir / "sim.log").write_text(result.error + "\n",
+                                              encoding="utf-8")
+            return result
+        result.patch = {"candidate": "tentative" if candidate_patch
+                        else "none", **stack.summary()}
     started = time.monotonic()
     try:
         _execute(spec, registry=registry, work_dir=work_dir, env_in=env_in,
-                 result=result)
+                 result=result, overlay=overlay)
     finally:
         result.duration_s = time.monotonic() - started
         if reservation is not None and task_store is not None:
@@ -520,12 +560,24 @@ def run_sim(
                 request.task_id, reservation,
                 duration_s=result.duration_s, status=result.status,
                 signature=result.signature or "")
+    if candidate_patch and patch_stack is not None:
+        if result.status == "pass":
+            entry = patch_stack.accept(
+                candidate_patch, round_no=patch_round, baseline=baseline,
+                allowed_paths=allowed, note=f"{reg.case_id}/{reg.test_id}")
+            result.patch = {"candidate": "accepted",
+                            "accepted_round": entry.round,
+                            **patch_stack.summary()}
+        else:
+            result.patch = {"candidate": "discarded",
+                            **patch_stack.summary()}
     return result
 
 
 def _execute(spec: ResolvedSimSpec, *, registry: SimRegistry,
              work_dir: Path, env_in: Mapping[str, str],
-             result: SimResult) -> None:
+             result: SimResult,
+             overlay: Mapping[str, str] | None = None) -> None:
     reg = spec.registered
     root = registry.root
     nonce = secrets.token_hex(8)
@@ -548,7 +600,8 @@ def _execute(spec: ResolvedSimSpec, *, registry: SimRegistry,
             src = resolve_under_root(root, rel_src, "sources")
             if not src.is_file():
                 raise SimError(f"registered source not found: {rel_src}")
-            text = src.read_text(encoding="utf-8", errors="replace")
+            text = (overlay or {}).get(rel_src) or src.read_text(
+                encoding="utf-8", errors="replace")
             scan_source(text, rel_src)
             for inc in _INCLUDE_RE.findall(text):
                 if inc.startswith("/") or ".." in inc.split("/"):
@@ -556,7 +609,10 @@ def _execute(spec: ResolvedSimSpec, *, registry: SimRegistry,
                         f"{rel_src}: include escapes the work copy: {inc!r}")
             dest = work_dir / rel_src
             dest.parent.mkdir(parents=True, exist_ok=True)
-            shutil.copyfile(src, dest)
+            if overlay and rel_src in overlay:
+                dest.write_text(text, encoding="utf-8")
+            else:
+                shutil.copyfile(src, dest)
             copied.append(rel_src)
             if rel_src.endswith(".py"):
                 python_dirs.append(str(Path(rel_src).parent))
@@ -794,7 +850,13 @@ def load_and_run(
     work_root: Path,
     task_store: TaskStore | None = None,
     environ: Mapping[str, str] | None = None,
+    patch_stack: PatchStack | None = None,
+    candidate_patch: Mapping[str, str] | None = None,
+    patch_round: int = 0,
 ) -> SimResult:
     registry = load_registry(registry_path, root)
     return run_sim(request, registry=registry, work_root=work_root,
-                   task_store=task_store, environ=environ)
+                   task_store=task_store, environ=environ,
+                   patch_stack=patch_stack,
+                   candidate_patch=candidate_patch,
+                   patch_round=patch_round)
