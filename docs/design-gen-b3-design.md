@@ -562,8 +562,8 @@ CI 门禁、合并等艾伦批准）：
 | M5 | 失败类到允许路径 glob 映射与 diff 分类 | B3a 前 |
 | M6 | whitelist 移动/删除的计轮口径与逃逸判定细则 | B3a 前 |
 | M7 | tool:error 重试次数/退避/可重试分类细则 | B3a 前 |
-| M8 | 心跳间隔/阈值/时钟源与 B3c 故障注入方法 | B3c 前 |
-| M9 | 拆步强制机制（artifact-scoped 写）与落盘检查定义 | B3c 前 |
+| M8 | 心跳间隔/阈值/时钟源与 B3c 故障注入方法（B3c 已吸收：单调时钟、stale 阈值判死、假时钟故障注入） | B3c 前 |
+| M9 | 拆步强制机制（artifact-scoped 写）与落盘检查定义（B3c 已吸收：STEP_SCOPES + check_landing） | B3c 前 |
 | M10 | 评测成本模型、最小可检测效应、消融 compute-matched | B3d 前 |
 | M11 | PR 切分细化与逐项验收 fixture | 各 PR 开工前 |
 | M12（B3b 已吸收） | F3 已确认消耗机会；`invalid_outer_attempts` 上限细则 | B3b 前 |
@@ -579,6 +579,6 @@ CI 门禁、合并等艾伦批准）：
 | L3 | 闭环增益配对救援率口径 | B3e 报告前 |
 | L4 | L3 双时钟 FIFO 约束区与行为区措辞分离 | B3d 前 |
 | L5 | evidence_id schema/保留期/引用格式 | B3a 前 |
-| L6 | 心跳时钟源与单调性说明 | B3c 前 |
+| L6 | 心跳时钟源与单调性说明（B3c 已吸收：time.monotonic，墙钟仅审计） | B3c 前 |
 | L7 | 变异阈值不以 6 样本校准，待 campaign 规模定 | B3d 前 |
 | L8 | “默认 3”归属已澄清为 A5 默认；超长文本上限量化 | B3a 前 |
