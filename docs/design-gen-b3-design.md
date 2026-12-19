@@ -1,7 +1,9 @@
 # B3 生成 + 调试闭环设计稿
 
 状态：设计稿，DeepSeek 审查高 10 已吸收进正文契约，决策 F1–F8 按推荐
-确认；中 14、低 8 列入第 13 节待办并标吸收时机。未实施。云端公开语料探索；公司规格、RTL、真实失败日志不进
+确认；中 14、低 8 列入第 14 节待办并标吸收时机。B3a 接线与分类、
+B3b 策略与外层已实施（`src/gen/loop.py`、`src/gen/strategy.py`，
+M3/M4/M12 随 B3b 吸收）；B3c–B3e 未实施。云端公开语料探索；公司规格、RTL、真实失败日志不进
 云端、不喂 DashScope。云端 qwen 结论不结转现场 vLLM 验收。
 
 依据：`docs/design-gen-design.md` 第 6 节 B3、B2 评测报告、scan 修复后
@@ -555,8 +557,8 @@ CI 门禁、合并等艾伦批准）：
 |---|---|---|
 | M1 | 多失败主失败类选择算法与 `all_diagnostics` 审计 | B3a 前 |
 | M2 | B3 内 canonical signature 结构与 fixture | B3a 前 |
-| M3 | 证据效用 v1 字典序规则、never-drop 清单、有界证据请求 | B3b 前 |
-| M4 | 振荡/循环签名检测计入无进展 | B3b 前 |
+| M3（B3b 已吸收） | 证据效用 v1 字典序规则、never-drop 清单、有界证据请求 | B3b 前 |
+| M4（B3b 已吸收） | 振荡/循环签名检测计入无进展 | B3b 前 |
 | M5 | 失败类到允许路径 glob 映射与 diff 分类 | B3a 前 |
 | M6 | whitelist 移动/删除的计轮口径与逃逸判定细则 | B3a 前 |
 | M7 | tool:error 重试次数/退避/可重试分类细则 | B3a 前 |
@@ -564,7 +566,7 @@ CI 门禁、合并等艾伦批准）：
 | M9 | 拆步强制机制（artifact-scoped 写）与落盘检查定义 | B3c 前 |
 | M10 | 评测成本模型、最小可检测效应、消融 compute-matched | B3d 前 |
 | M11 | PR 切分细化与逐项验收 fixture | 各 PR 开工前 |
-| M12 | F3 已确认消耗机会；`invalid_outer_attempts` 上限细则 | B3b 前 |
+| M12（B3b 已吸收） | F3 已确认消耗机会；`invalid_outer_attempts` 上限细则 | B3b 前 |
 | M13 | B2 回归同协议重跑基线，旧新协议分列 | B3d 前 |
 | M14 | 人工抽查抽样/评审/裁决与 degraded 签核标准 | B3d 前 |
 
