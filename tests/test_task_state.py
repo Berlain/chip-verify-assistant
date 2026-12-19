@@ -639,6 +639,21 @@ class ClaimCheckTest(unittest.TestCase):
         self.assertTrue(any("outside indexed range" in w
                             for w in check["warnings"]))
 
+    def test_literals_and_module_names_not_false_warnings(self):
+        # Eval false warnings: 8'hFE-style literals and module names
+        # lowered identifier overlap although the claim was true.
+        store = ChunkStore()
+        store.add([Chunk(
+            chunk_id="c2", source_type="rtl", title="fifo",
+            text="module sync_fifo; assign full_o = (count_q == DEPTH);",
+            path="rtl/sync_fifo.sv", start_line=1, end_line=9, tokens=20)])
+        check = check_claim(
+            "sync_fifo full_o asserted at 8'hFE count_q DEPTH",
+            "rtl/sync_fifo.sv", 1, 9, store)
+        self.assertTrue(check["ok"], check["warnings"])
+        self.assertNotIn("sync_fifo", check["identifiers_checked"])
+        self.assertNotIn("FE", check["identifiers_checked"])
+
     def test_unchecked_without_index(self):
         out = self.tasks.archive(
             "t1", self.mem, path="rtl/i2c_core.sv", start_line=814,
