@@ -2,17 +2,17 @@
 
 面向本地模型 `qwen4-35b-A3B` 的芯片验证助手。
 
-规格书、RTL、testbench 和失败日志通常比一次上下文窗口长。本仓库用分层检索和验证记忆，把材料压进固定预算，并给每条材料带上路径和行号。方向 A 在此之上加了仿真判定、任务状态和限停。方向 B 在做规格到 RTL / TB / 断言的生成，以及生成失败后的调试闭环。
+研发网离线。本地小模型一次塞不下全量规格、RTL、testbench 和失败日志，答案又必须能对上出处，不能编造。本仓库用分层检索和验证记忆，把材料压进固定预算，每条都带路径和行号。方向 A 在此之上加了仿真判定、任务状态和限停。方向 B 在做规格到 RTL / TB / 断言的生成，以及生成失败后的调试闭环。
 
 运行时只指向本地模型。索引、打包、验证记忆和 MCP 工具都在本机完成，不访问外网，不做云端 embedding。云端只用公开语料做接线和基线，结论不替代研发网离线验收。历史 `qwen3.8-27b` 结果不得结转为本地 `qwen4-35b-A3B` 的通过。
 
 ## 当前进度
 
-方向 A（调试闭环）的仓库内工作已收口：预算分档、仿真运行器、注入 bug 题集、限停、patch 栈。设计见 [docs/debug-loop-design.md](docs/debug-loop-design.md)。
+调试闭环在仓库里已经收口：能按固定预算取出带出处的材料，能跑登记过的仿真，能用自写小题检查排错流程，超出限额会停下来。细节见 [docs/debug-loop-design.md](docs/debug-loop-design.md)。
 
-方向 B（设计生成）已完成 B1 管线骨架，以及 B3a 接线与分类、B3b 策略与外层、B3c 步级预算与心跳。B3d 评测题集与预注册已冻结在 `eval/b3/`。正式评测 B3e 尚未运行，须另行批准。设计见 [docs/design-gen-design.md](docs/design-gen-design.md)、[docs/design-gen-b3-design.md](docs/design-gen-b3-design.md)。B2 公开语料评测只说明当时门禁和题面的情况，不能当成生成已经可靠。
+设计生成这边：从规格生成 RTL、testbench 和断言的流程已经接通，生成失败后可以按规则进入修复。评测题目已经定稿。正式评测还没跑，需要另行批准。此前公开语料上的生成结果，只说明当时流程能跑，不能当成生成已经可靠。细节见 [docs/design-gen-design.md](docs/design-gen-design.md)、[docs/design-gen-b3-design.md](docs/design-gen-b3-design.md)。
 
-一期现场仍待完成：研发网本地 `qwen4-35b-A3B` 上的线 A 4.2，以及 C2 真实日志校准。OpenTitan I2C 三题（4.1）也须在该模型上重跑。部署与验收口径见 [docs/offline-deploy.md](docs/offline-deploy.md)。
+研发网现场还没做完：大模块离线验收、真实 VCS/Verdi 文本日志校准，以及 OpenTitan I2C 三题在本地 `qwen4-35b-A3B` 上重跑。部署与验收口径见 [docs/offline-deploy.md](docs/offline-deploy.md)。
 
 ## 文档
 
