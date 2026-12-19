@@ -1,13 +1,14 @@
 # B3 生成 + 调试闭环设计稿
 
 状态：设计稿，DeepSeek 审查高 10 已吸收进正文契约，决策 F1–F8 按推荐
-确认；中 14、低 8 列入第 14 节待办并标吸收时机。B3a 接线与分类、
-B3b 策略与外层、B3c 步级预算与心跳已实施（`src/gen/loop.py`、
-`src/gen/strategy.py`、`src/gen/stepbudget.py`，M3/M4/M12 随 B3b、
-M8/M9/L6 随 B3c 吸收）；B3d 评测题集与预注册已落地
-（`eval/b3/`、`src/gen/evalset.py`，M10/M13/M14/L4/L7 随 B3d
-吸收，题集试点前冻结）；B3e 正式评测未运行，须另行批准。云端公开语料探索；公司规格、RTL、真实失败日志不进
-云端、不喂 DashScope。云端 qwen 结论不结转现场 vLLM 验收。
+确认。B3a 接线与分类（`src/gen/loop.py`）、B3b 策略与外层
+（`src/gen/strategy.py`）、B3c 步级预算与心跳（`src/gen/stepbudget.py`）、
+B3d 评测题集与预注册（`eval/b3/`、`src/gen/evalset.py`）均已实施合并。
+审查待办里 M1/M2/M5/M6/M7 与 L1/L2/L5/L8 随 B3a 吸收，M3/M4/M12 随
+B3b 吸收，M8/M9/L6 随 B3c 吸收，M10/M13/M14/L4/L7 随 B3d 吸收；其余
+中低项仍列第 14 节。B3e 正式评测未运行，须另行批准。云端公开语料探索；
+公司规格、RTL、真实失败日志不进云端、不喂 DashScope。云端 qwen 结论
+不结转现场 vLLM 验收。
 
 依据：`docs/design-gen-design.md` 第 6 节 B3、B2 评测报告、scan 修复后
 4 题完整门禁复跑记录、UART 单题复跑记录，以及艾伦批准记入 B3 待办的
@@ -493,28 +494,33 @@ B3 可选增加波形证据层，但不改变判定权：
 ## 11. 实施切分与验收
 
 建议 PR 切分（每 PR 批量 3 授权、本地验证 pass、工具检查必做、
-CI 门禁、合并等艾伦批准）：
+CI 门禁、合并等艾伦批准）。当前 main：B3a–B3d 已合并，B3e 未运行。
 
-- B3a 接线与分类：任务状态生成字段、门禁失败分类器、证据包结构、
-  内层修复白名单、停止摘要、模型工具面写权。验收：按第 4 节
+- B3a 接线与分类（已实施，`src/gen/loop.py`，测试
+  `tests.test_gen_loop`）：任务状态生成字段、门禁失败分类器、证据包
+  结构、内层修复白名单、停止摘要、模型工具面写权。验收：按第 4 节
   canonical enum 逐类构造 fixture（含 `tb_quality`、`runtime`
   两子类、`lint:waiver_attempt`、`spec:defect`、`safety:*`），
   分类与分流全对；安全类失败整轮丢弃并终态停止；模型写 `gen`
   字段、直接 archive、调用 resume 三个负向测试均被拒。
-- B3b 策略与外层：strategy sketch schema（含 `requested_budget`
-  上限拒绝）、证据效用选择、6.2 确定性触发表、预算计数不变量。
-  验收：判定表逐行 fixture（准入类触发、拒绝类不触发、无定位
-  不消耗机会）；最多 1 次、不重置计数；无 diff 重规划被拒且
-  消耗机会；A5 同签名阈值 <3 时拒绝启动；限停三场景实测。
-- B3c 步级预算与心跳：拆步生成、max_output_tokens、wrapper 心跳、
-  runtime 分类。验收：模拟长步/无心跳/超 output，分类正确且
-  部分产物不进门禁。
-- B3d 评测题集与 harness：12 题规格/金 TB/变异 campaign、泄漏检查、
-  预注册协议、报告模板。验收：金 RTL 全 pass、变异自检、追踪矩阵
-  完整、每题 killable set 冻结；试点只校准预算/超时参数，不改
-  冻结题集（H10），校准完正式跑每题 2 次。
-- B3e 正式评测报告：端到端成功率、增益、分类、成本、签名一致性、
-  波形抽查（若启用）。不预设及格线，结论区分接线成功与生成能力。
+- B3b 策略与外层（已实施，`src/gen/strategy.py`，测试
+  `tests.test_gen_strategy`）：strategy sketch schema（含
+  `requested_budget` 上限拒绝）、证据效用选择、6.2 确定性触发表、
+  预算计数不变量。验收：判定表逐行 fixture（准入类触发、拒绝类
+  不触发、无定位不消耗机会）；最多 1 次、不重置计数；无 diff
+  重规划被拒且消耗机会；A5 同签名阈值 <3 时拒绝启动；限停三场景实测。
+- B3c 步级预算与心跳（已实施，`src/gen/stepbudget.py`，测试
+  `tests.test_gen_stepbudget`）：拆步生成、max_output_tokens、
+  wrapper 心跳、runtime 分类。验收：模拟长步/无心跳/超 output，
+  分类正确且部分产物不进门禁。
+- B3d 评测题集与 harness（已实施，`eval/b3/`、`src/gen/evalset.py`，
+  测试 `tests.test_gen_evalset`）：12 题规格/金 TB/变异 campaign、
+  泄漏检查、预注册协议、报告模板。验收：金 RTL 全 pass、变异自检、
+  追踪矩阵完整、每题 killable set 冻结；试点只校准预算/超时参数，
+  不改冻结题集（H10）。正式跑每题 2 次属于 B3e，本目录不授权运行。
+- B3e 正式评测报告（未运行，须另行批准）：端到端成功率、增益、分类、
+  成本、签名一致性、波形抽查（若启用）。不预设及格线，结论区分接线
+  成功与生成能力。
 
 ## 12. 风险与未决问题
 
@@ -552,21 +558,21 @@ CI 门禁、合并等艾伦批准）：
   预算与判定不变；至少做外层 on/off（compute-matched 口径
   见待办 M10）。
 
-## 14. 审查中低待办（中 14、低 8，未吸收，标吸收时机）
+## 14. 审查中低待办（吸收状态与当前 main 对齐）
 
 中严重度：
 
 | 项 | 内容 | 吸收时机 |
 |---|---|---|
-| M1 | 多失败主失败类选择算法与 `all_diagnostics` 审计 | B3a 前 |
-| M2 | B3 内 canonical signature 结构与 fixture | B3a 前 |
+| M1（B3a 已吸收） | 多失败主失败类选择算法与 `all_diagnostics` 审计 | B3a 前 |
+| M2（B3a 已吸收） | B3 内 canonical signature 结构与 fixture | B3a 前 |
 | M3（B3b 已吸收） | 证据效用 v1 字典序规则、never-drop 清单、有界证据请求 | B3b 前 |
 | M4（B3b 已吸收） | 振荡/循环签名检测计入无进展 | B3b 前 |
-| M5 | 失败类到允许路径 glob 映射与 diff 分类 | B3a 前 |
-| M6 | whitelist 移动/删除的计轮口径与逃逸判定细则 | B3a 前 |
-| M7 | tool:error 重试次数/退避/可重试分类细则 | B3a 前 |
-| M8 | 心跳间隔/阈值/时钟源与 B3c 故障注入方法（B3c 已吸收：单调时钟、stale 阈值判死、假时钟故障注入） | B3c 前 |
-| M9 | 拆步强制机制（artifact-scoped 写）与落盘检查定义（B3c 已吸收：STEP_SCOPES + check_landing） | B3c 前 |
+| M5（B3a 已吸收） | 失败类到允许路径 glob 映射与 diff 分类 | B3a 前 |
+| M6（B3a 已吸收） | whitelist 移动/删除的计轮口径与逃逸判定细则 | B3a 前 |
+| M7（B3a 已吸收） | tool:error 重试次数/退避/可重试分类细则 | B3a 前 |
+| M8（B3c 已吸收） | 心跳间隔/阈值/时钟源与 B3c 故障注入方法（单调时钟、stale 阈值判死、假时钟故障注入） | B3c 前 |
+| M9（B3c 已吸收） | 拆步强制机制（artifact-scoped 写）与落盘检查定义（STEP_SCOPES + check_landing） | B3c 前 |
 | M10（B3d 已吸收） | 评测成本模型、最小可检测效应、消融 compute-matched（`eval/b3/preregistration.md` 第 3 节） | B3d 前 |
 | M11 | PR 切分细化与逐项验收 fixture | 各 PR 开工前 |
 | M12（B3b 已吸收） | F3 已确认消耗机会；`invalid_outer_attempts` 上限细则 | B3b 前 |
@@ -577,11 +583,11 @@ CI 门禁、合并等艾伦批准）：
 
 | 项 | 内容 | 吸收时机 |
 |---|---|---|
-| L1 | phase 枚举已与状态机同源；初始值/终态细则 | B3a 前 |
-| L2 | artifact_hashes 覆盖 spec/config/文件清单，nonce 绑定哈希 | B3a 前 |
+| L1（B3a 已吸收） | phase 枚举已与状态机同源；初始值/终态细则 | B3a 前 |
+| L2（B3a 已吸收哈希覆盖） | artifact_hashes 覆盖 spec/config/文件清单；nonce 绑定哈希仍待接线 | B3a 前 |
 | L3 | 闭环增益配对救援率口径 | B3e 报告前 |
 | L4（B3d 已吸收） | L3 双时钟 FIFO 约束区与行为区措辞分离（async_fifo_v1 规格 + 预注册第 1 节） | B3d 前 |
-| L5 | evidence_id schema/保留期/引用格式 | B3a 前 |
-| L6 | 心跳时钟源与单调性说明（B3c 已吸收：time.monotonic，墙钟仅审计） | B3c 前 |
+| L5（B3a 已吸收） | evidence_id schema/保留期/引用格式 | B3a 前 |
+| L6（B3c 已吸收） | 心跳时钟源与单调性说明（time.monotonic，墙钟仅审计） | B3c 前 |
 | L7（B3d 已吸收） | 变异阈值不以 6 样本校准，按 campaign 规模预注册 ≥5/6（预注册第 2 节） | B3d 前 |
-| L8 | “默认 3”归属已澄清为 A5 默认；超长文本上限量化 | B3a 前 |
+| L8（B3a 已吸收） | “默认 3”归属已澄清为 A5 默认；超长文本上限量化 | B3a 前 |
