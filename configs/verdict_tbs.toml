@@ -9,3 +9,89 @@ top = "tb_counter"
 test = "counter_smoke"
 tool = "icarus"
 source_kind = "gold"
+
+# B3d frozen eval set gold TBs (eval/b3/manifest.toml).
+
+[verdict_tbs.down_counter_v1_gold_tb]
+source = "eval/b3/questions/down_counter_v1/gold/tb_down_counter.sv"
+top = "tb_down_counter"
+test = "down_counter_v1_gold"
+tool = "icarus"
+source_kind = "gold"
+
+[verdict_tbs.pwm_counter_v1_gold_tb]
+source = "eval/b3/questions/pwm_counter_v1/gold/tb_pwm_counter.sv"
+top = "tb_pwm_counter"
+test = "pwm_counter_v1_gold"
+tool = "icarus"
+source_kind = "gold"
+
+[verdict_tbs.sync_fifo_af_v1_gold_tb]
+source = "eval/b3/questions/sync_fifo_af_v1/gold/tb_sync_fifo_af.sv"
+top = "tb_sync_fifo_af"
+test = "sync_fifo_af_v1_gold"
+tool = "icarus"
+source_kind = "gold"
+
+[verdict_tbs.uart_parity_v1_gold_tb]
+source = "eval/b3/questions/uart_parity_v1/gold/tb_uart_parity.sv"
+top = "tb_uart_parity"
+test = "uart_parity_v1_gold"
+tool = "icarus"
+source_kind = "gold"
+
+[verdict_tbs.axil_reg_slave_v1_gold_tb]
+source = "eval/b3/questions/axil_reg_slave_v1/gold/tb_axil_reg_slave.sv"
+top = "tb_axil_reg_slave"
+test = "axil_reg_slave_v1_gold"
+tool = "icarus"
+source_kind = "gold"
+
+[verdict_tbs.i2c_target_v1_gold_tb]
+source = "eval/b3/questions/i2c_target_v1/gold/tb_i2c_target.sv"
+top = "tb_i2c_target"
+test = "i2c_target_v1_gold"
+tool = "icarus"
+source_kind = "gold"
+
+[verdict_tbs.packet_fifo_v1_gold_tb]
+source = "eval/b3/questions/packet_fifo_v1/gold/tb_packet_fifo.sv"
+top = "tb_packet_fifo"
+test = "packet_fifo_v1_gold"
+tool = "icarus"
+source_kind = "gold"
+
+[verdict_tbs.spi_master_v1_gold_tb]
+source = "eval/b3/questions/spi_master_v1/gold/tb_spi_master.sv"
+top = "tb_spi_master"
+test = "spi_master_v1_gold"
+tool = "icarus"
+source_kind = "gold"
+
+[verdict_tbs.arbiter_fifo_v1_gold_tb]
+source = "eval/b3/questions/arbiter_fifo_v1/gold/tb_arbiter_fifo.sv"
+top = "tb_arbiter_fifo"
+test = "arbiter_fifo_v1_gold"
+tool = "icarus"
+source_kind = "gold"
+
+[verdict_tbs.async_fifo_v1_gold_tb]
+source = "eval/b3/questions/async_fifo_v1/gold/tb_async_fifo.sv"
+top = "tb_async_fifo"
+test = "async_fifo_v1_gold"
+tool = "icarus"
+source_kind = "gold"
+
+[verdict_tbs.crc_packet_parser_v1_gold_tb]
+source = "eval/b3/questions/crc_packet_parser_v1/gold/tb_crc_packet_parser.sv"
+top = "tb_crc_packet_parser"
+test = "crc_packet_parser_v1_gold"
+tool = "icarus"
+source_kind = "gold"
+
+[verdict_tbs.pwm_capture_v1_gold_tb]
+source = "eval/b3/questions/pwm_capture_v1/gold/tb_pwm_capture.sv"
+top = "tb_pwm_capture"
+test = "pwm_capture_v1_gold"
+tool = "icarus"
+source_kind = "gold"

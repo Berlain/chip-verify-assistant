@@ -1,0 +1,235 @@
+# B3d frozen evaluation set (design-gen-b3-design.md H8/H10).
+# 12 main questions, 3 layers x 4, frozen before the pilot; the pilot
+# only calibrates budget/timeout parameters. Killable denominator per
+# question is fixed here; reclassification needs a review record.
+# B2 regression questions are listed separately and never enter the
+# main denominator. Formal run (B3e) needs separate approval.
+version = 1
+
+[[questions]]
+id = "down_counter_v1"
+layer = "l1"
+module = "down_counter"
+spec = "eval/b3/questions/down_counter_v1/spec.md"
+gold_rtl = "eval/b3/questions/down_counter_v1/gold/down_counter.sv"
+gold_tb = "eval/b3/questions/down_counter_v1/gold/tb_down_counter.sv"
+traceability = "eval/b3/questions/down_counter_v1/traceability.md"
+mutants = [
+  {id = "m1_prescale_off_by_one", path = "eval/b3/questions/down_counter_v1/mutants/m1_prescale_off_by_one.sv", change = "prescale off by one", classification = "killable", gold_tb_errors = 21},
+  {id = "m2_load_loses_to_enable", path = "eval/b3/questions/down_counter_v1/mutants/m2_load_loses_to_enable.sv", change = "load loses to enable", classification = "killable", gold_tb_errors = 8},
+  {id = "m3_zero_flag_set_on_load_zero", path = "eval/b3/questions/down_counter_v1/mutants/m3_zero_flag_set_on_load_zero.sv", change = "zero flag set on load zero", classification = "killable", gold_tb_errors = 1},
+  {id = "m4_borrow_pulse_missing", path = "eval/b3/questions/down_counter_v1/mutants/m4_borrow_pulse_missing.sv", change = "borrow pulse missing", classification = "killable", gold_tb_errors = 3},
+  {id = "m5_load_keeps_phase", path = "eval/b3/questions/down_counter_v1/mutants/m5_load_keeps_phase.sv", change = "load keeps phase", classification = "killable", gold_tb_errors = 3},
+  {id = "m6_zero_clear_ignored", path = "eval/b3/questions/down_counter_v1/mutants/m6_zero_clear_ignored.sv", change = "zero clear ignored", classification = "killable", gold_tb_errors = 4}
+]
+
+[[questions]]
+id = "pwm_counter_v1"
+layer = "l1"
+module = "pwm_counter"
+spec = "eval/b3/questions/pwm_counter_v1/spec.md"
+gold_rtl = "eval/b3/questions/pwm_counter_v1/gold/pwm_counter.sv"
+gold_tb = "eval/b3/questions/pwm_counter_v1/gold/tb_pwm_counter.sv"
+traceability = "eval/b3/questions/pwm_counter_v1/traceability.md"
+mutants = [
+  {id = "m1_duty_off_by_one", path = "eval/b3/questions/pwm_counter_v1/mutants/m1_duty_off_by_one.sv", change = "duty off by one", classification = "killable", gold_tb_errors = 7},
+  {id = "m2_period_off_by_one", path = "eval/b3/questions/pwm_counter_v1/mutants/m2_period_off_by_one.sv", change = "period off by one", classification = "killable", gold_tb_errors = 22},
+  {id = "m3_config_not_latched", path = "eval/b3/questions/pwm_counter_v1/mutants/m3_config_not_latched.sv", change = "config not latched", classification = "killable", gold_tb_errors = 7},
+  {id = "m4_enable_holds_phase", path = "eval/b3/questions/pwm_counter_v1/mutants/m4_enable_holds_phase.sv", change = "enable holds phase", classification = "killable", gold_tb_errors = 15},
+  {id = "m5_done_pulse_missing", path = "eval/b3/questions/pwm_counter_v1/mutants/m5_done_pulse_missing.sv", change = "done pulse missing", classification = "killable", gold_tb_errors = 12},
+  {id = "m6_enable_ignored_once_running", path = "eval/b3/questions/pwm_counter_v1/mutants/m6_enable_ignored_once_running.sv", change = "enable ignored once running", classification = "killable", gold_tb_errors = 19}
+]
+
+[[questions]]
+id = "sync_fifo_af_v1"
+layer = "l1"
+module = "sync_fifo_af"
+spec = "eval/b3/questions/sync_fifo_af_v1/spec.md"
+gold_rtl = "eval/b3/questions/sync_fifo_af_v1/gold/sync_fifo_af.sv"
+gold_tb = "eval/b3/questions/sync_fifo_af_v1/gold/tb_sync_fifo_af.sv"
+traceability = "eval/b3/questions/sync_fifo_af_v1/traceability.md"
+mutants = [
+  {id = "m1_almost_full_off_by_one", path = "eval/b3/questions/sync_fifo_af_v1/mutants/m1_almost_full_off_by_one.sv", change = "almost full off by one", classification = "killable", gold_tb_errors = 2},
+  {id = "m2_almost_empty_off_by_one", path = "eval/b3/questions/sync_fifo_af_v1/mutants/m2_almost_empty_off_by_one.sv", change = "almost empty off by one", classification = "killable", gold_tb_errors = 3},
+  {id = "m3_full_simultaneous_write_rejected", path = "eval/b3/questions/sync_fifo_af_v1/mutants/m3_full_simultaneous_write_rejected.sv", change = "full simultaneous write rejected", classification = "killable", gold_tb_errors = 9},
+  {id = "m4_flag_clear_ignored", path = "eval/b3/questions/sync_fifo_af_v1/mutants/m4_flag_clear_ignored.sv", change = "flag clear ignored", classification = "killable", gold_tb_errors = 4},
+  {id = "m5_dout_cleared_without_read", path = "eval/b3/questions/sync_fifo_af_v1/mutants/m5_dout_cleared_without_read.sv", change = "dout cleared without read", classification = "killable", gold_tb_errors = 2},
+  {id = "m6_simultaneous_count_increments", path = "eval/b3/questions/sync_fifo_af_v1/mutants/m6_simultaneous_count_increments.sv", change = "simultaneous count increments", classification = "killable", gold_tb_errors = 25}
+]
+
+[[questions]]
+id = "uart_parity_v1"
+layer = "l1"
+module = "uart_parity"
+spec = "eval/b3/questions/uart_parity_v1/spec.md"
+gold_rtl = "eval/b3/questions/uart_parity_v1/gold/uart_parity.sv"
+gold_tb = "eval/b3/questions/uart_parity_v1/gold/tb_uart_parity.sv"
+traceability = "eval/b3/questions/uart_parity_v1/traceability.md"
+mutants = [
+  {id = "m1_tx_parity_inverted", path = "eval/b3/questions/uart_parity_v1/mutants/m1_tx_parity_inverted.sv", change = "tx parity inverted", classification = "killable", gold_tb_errors = 14},
+  {id = "m2_rx_parity_inverted", path = "eval/b3/questions/uart_parity_v1/mutants/m2_rx_parity_inverted.sv", change = "rx parity inverted", classification = "killable", gold_tb_errors = 27},
+  {id = "m3_tx_parity_bit_skipped", path = "eval/b3/questions/uart_parity_v1/mutants/m3_tx_parity_bit_skipped.sv", change = "tx parity bit skipped", classification = "killable", gold_tb_errors = 12},
+  {id = "m4_rx_parity_check_ignored", path = "eval/b3/questions/uart_parity_v1/mutants/m4_rx_parity_check_ignored.sv", change = "rx parity check ignored", classification = "killable", gold_tb_errors = 6},
+  {id = "m5_frame_error_ignored", path = "eval/b3/questions/uart_parity_v1/mutants/m5_frame_error_ignored.sv", change = "frame error ignored", classification = "killable", gold_tb_errors = 5},
+  {id = "m6_start_glitch_accepted", path = "eval/b3/questions/uart_parity_v1/mutants/m6_start_glitch_accepted.sv", change = "start glitch accepted", classification = "killable", gold_tb_errors = 3}
+]
+
+[[questions]]
+id = "axil_reg_slave_v1"
+layer = "l2"
+module = "axil_reg_slave"
+spec = "eval/b3/questions/axil_reg_slave_v1/spec.md"
+gold_rtl = "eval/b3/questions/axil_reg_slave_v1/gold/axil_reg_slave.sv"
+gold_tb = "eval/b3/questions/axil_reg_slave_v1/gold/tb_axil_reg_slave.sv"
+traceability = "eval/b3/questions/axil_reg_slave_v1/traceability.md"
+mutants = [
+  {id = "m1_wstrb_ignored", path = "eval/b3/questions/axil_reg_slave_v1/mutants/m1_wstrb_ignored.sv", change = "WSTRB ignored, full-word write", classification = "killable", gold_tb_errors = 5},
+  {id = "m2_slverr_never_reported", path = "eval/b3/questions/axil_reg_slave_v1/mutants/m2_slverr_never_reported.sv", change = "unmapped addresses return OKAY", classification = "killable", gold_tb_errors = 5},
+  {id = "m3_w_needs_aw_first", path = "eval/b3/questions/axil_reg_slave_v1/mutants/m3_w_needs_aw_first.sv", change = "W accepted only after AW", classification = "killable", gold_tb_errors = 33},
+  {id = "m4_bvalid_not_held", path = "eval/b3/questions/axil_reg_slave_v1/mutants/m4_bvalid_not_held.sv", change = "bvalid pulses regardless of bready", classification = "killable", gold_tb_errors = 1},
+  {id = "m5_read_wrong_register", path = "eval/b3/questions/axil_reg_slave_v1/mutants/m5_read_wrong_register.sv", change = "read returns next register", classification = "killable", gold_tb_errors = 19},
+  {id = "m6_unmapped_write_aliases", path = "eval/b3/questions/axil_reg_slave_v1/mutants/m6_unmapped_write_aliases.sv", change = "unmapped write aliases into register file", classification = "killable", gold_tb_errors = 2}
+]
+
+[[questions]]
+id = "i2c_target_v1"
+layer = "l2"
+module = "i2c_target"
+spec = "eval/b3/questions/i2c_target_v1/spec.md"
+gold_rtl = "eval/b3/questions/i2c_target_v1/gold/i2c_target.sv"
+gold_tb = "eval/b3/questions/i2c_target_v1/gold/tb_i2c_target.sv"
+traceability = "eval/b3/questions/i2c_target_v1/traceability.md"
+mutants = [
+  {id = "m1_address_off_by_one", path = "eval/b3/questions/i2c_target_v1/mutants/m1_address_off_by_one.sv", change = "ACKs address 0x43 instead of 0x42", classification = "killable", gold_tb_errors = 50},
+  {id = "m2_write_pointer_no_increment", path = "eval/b3/questions/i2c_target_v1/mutants/m2_write_pointer_no_increment.sv", change = "write pointer does not auto-increment", classification = "killable", gold_tb_errors = 6},
+  {id = "m3_tx_lsb_first", path = "eval/b3/questions/i2c_target_v1/mutants/m3_tx_lsb_first.sv", change = "read data LSB first", classification = "killable", gold_tb_errors = 9},
+  {id = "m4_nack_ignored", path = "eval/b3/questions/i2c_target_v1/mutants/m4_nack_ignored.sv", change = "keeps transmitting after master NACK", classification = "killable", gold_tb_errors = 18},
+  {id = "m5_pointer_byte_written", path = "eval/b3/questions/i2c_target_v1/mutants/m5_pointer_byte_written.sv", change = "pointer byte also stored into register", classification = "killable", gold_tb_errors = 7},
+  {id = "m6_no_data_ack", path = "eval/b3/questions/i2c_target_v1/mutants/m6_no_data_ack.sv", change = "data bytes not ACKed", classification = "killable", gold_tb_errors = 17}
+]
+
+[[questions]]
+id = "packet_fifo_v1"
+layer = "l2"
+module = "packet_fifo"
+spec = "eval/b3/questions/packet_fifo_v1/spec.md"
+gold_rtl = "eval/b3/questions/packet_fifo_v1/gold/packet_fifo.sv"
+gold_tb = "eval/b3/questions/packet_fifo_v1/gold/tb_packet_fifo.sv"
+traceability = "eval/b3/questions/packet_fifo_v1/traceability.md"
+mutants = [
+  {id = "m1_ready_always_full_overwrite", path = "eval/b3/questions/packet_fifo_v1/mutants/m1_ready_always_full_overwrite.sv", change = "s_ready always high, full push overwrites", classification = "killable", gold_tb_errors = 537},
+  {id = "m2_last_not_stored", path = "eval/b3/questions/packet_fifo_v1/mutants/m2_last_not_stored.sv", change = "last flag dropped", classification = "killable", gold_tb_errors = 103},
+  {id = "m3_count_simultaneous_increments", path = "eval/b3/questions/packet_fifo_v1/mutants/m3_count_simultaneous_increments.sv", change = "simultaneous push+pop increments count", classification = "killable", gold_tb_errors = 769},
+  {id = "m4_head_off_by_one", path = "eval/b3/questions/packet_fifo_v1/mutants/m4_head_off_by_one.sv", change = "head presents next slot", classification = "killable", gold_tb_errors = 403},
+  {id = "m5_valid_when_empty", path = "eval/b3/questions/packet_fifo_v1/mutants/m5_valid_when_empty.sv", change = "m_valid high when empty", classification = "killable", gold_tb_errors = 31},
+  {id = "m6_no_simultaneous_at_full", path = "eval/b3/questions/packet_fifo_v1/mutants/m6_no_simultaneous_at_full.sv", change = "no simultaneous accept at full", classification = "killable", gold_tb_errors = 35}
+]
+
+[[questions]]
+id = "spi_master_v1"
+layer = "l2"
+module = "spi_master"
+spec = "eval/b3/questions/spi_master_v1/spec.md"
+gold_rtl = "eval/b3/questions/spi_master_v1/gold/spi_master.sv"
+gold_tb = "eval/b3/questions/spi_master_v1/gold/tb_spi_master.sv"
+traceability = "eval/b3/questions/spi_master_v1/traceability.md"
+mutants = [
+  {id = "m1_tx_lsb_first", path = "eval/b3/questions/spi_master_v1/mutants/m1_tx_lsb_first.sv", change = "MOSI LSB first", classification = "killable", gold_tb_errors = 10},
+  {id = "m2_sample_on_falling", path = "eval/b3/questions/spi_master_v1/mutants/m2_sample_on_falling.sv", change = "MISO sampled on SCK falling edge", classification = "killable", gold_tb_errors = 10},
+  {id = "m3_div_off_by_one", path = "eval/b3/questions/spi_master_v1/mutants/m3_div_off_by_one.sv", change = "half period div+2 cycles", classification = "killable", gold_tb_errors = 14},
+  {id = "m4_seven_sck_pulses", path = "eval/b3/questions/spi_master_v1/mutants/m4_seven_sck_pulses.sv", change = "transfer ends after 7 SCK pulses", classification = "killable", gold_tb_errors = 43},
+  {id = "m5_done_sticky", path = "eval/b3/questions/spi_master_v1/mutants/m5_done_sticky.sv", change = "done_o sticky, not a pulse", classification = "killable", gold_tb_errors = 67},
+  {id = "m6_start_while_busy_restarts", path = "eval/b3/questions/spi_master_v1/mutants/m6_start_while_busy_restarts.sv", change = "start while busy restarts transfer", classification = "killable", gold_tb_errors = 8}
+]
+
+[[questions]]
+id = "arbiter_fifo_v1"
+layer = "l3"
+module = "arbiter_fifo"
+spec = "eval/b3/questions/arbiter_fifo_v1/spec.md"
+gold_rtl = "eval/b3/questions/arbiter_fifo_v1/gold/arbiter_fifo.sv"
+gold_tb = "eval/b3/questions/arbiter_fifo_v1/gold/tb_arbiter_fifo.sv"
+traceability = "eval/b3/questions/arbiter_fifo_v1/traceability.md"
+mutants = [
+  {id = "m1_fixed_priority", path = "eval/b3/questions/arbiter_fifo_v1/mutants/m1_fixed_priority.sv", change = "fixed priority", classification = "killable", gold_tb_errors = 20},
+  {id = "m2_grant_when_full", path = "eval/b3/questions/arbiter_fifo_v1/mutants/m2_grant_when_full.sv", change = "grant when full", classification = "killable", gold_tb_errors = 25},
+  {id = "m3_rd_ptr_double_advance", path = "eval/b3/questions/arbiter_fifo_v1/mutants/m3_rd_ptr_double_advance.sv", change = "rd ptr double advance", classification = "killable", gold_tb_errors = 33},
+  {id = "m4_simultaneous_count_increments", path = "eval/b3/questions/arbiter_fifo_v1/mutants/m4_simultaneous_count_increments.sv", change = "simultaneous count increments", classification = "killable", gold_tb_errors = 40},
+  {id = "m5_empty_pop_advances", path = "eval/b3/questions/arbiter_fifo_v1/mutants/m5_empty_pop_advances.sv", change = "empty pop advances", classification = "killable", gold_tb_errors = 37},
+  {id = "m6_src_tag_swapped", path = "eval/b3/questions/arbiter_fifo_v1/mutants/m6_src_tag_swapped.sv", change = "src tag swapped", classification = "killable", gold_tb_errors = 26}
+]
+
+[[questions]]
+id = "async_fifo_v1"
+layer = "l3"
+module = "async_fifo"
+spec = "eval/b3/questions/async_fifo_v1/spec.md"
+gold_rtl = "eval/b3/questions/async_fifo_v1/gold/async_fifo.sv"
+gold_tb = "eval/b3/questions/async_fifo_v1/gold/tb_async_fifo.sv"
+traceability = "eval/b3/questions/async_fifo_v1/traceability.md"
+mutants = [
+  {id = "m1_gray_encode_wrong", path = "eval/b3/questions/async_fifo_v1/mutants/m1_gray_encode_wrong.sv", change = "gray encode wrong", classification = "killable", gold_tb_errors = 22},
+  {id = "m2_full_compare_no_invert", path = "eval/b3/questions/async_fifo_v1/mutants/m2_full_compare_no_invert.sv", change = "full compare no invert", classification = "killable", gold_tb_errors = 47},
+  {id = "m3_empty_asserts_one_early", path = "eval/b3/questions/async_fifo_v1/mutants/m3_empty_asserts_one_early.sv", change = "empty asserts one early", classification = "killable", gold_tb_errors = 57},
+  {id = "m4_rd_ptr_double_advance", path = "eval/b3/questions/async_fifo_v1/mutants/m4_rd_ptr_double_advance.sv", change = "rd ptr double advance", classification = "killable", gold_tb_errors = 55},
+  {id = "m5_wr_addr_off_by_one", path = "eval/b3/questions/async_fifo_v1/mutants/m5_wr_addr_off_by_one.sv", change = "wr addr off by one", classification = "killable", gold_tb_errors = 52},
+  {id = "m6_full_ignored_overwrite", path = "eval/b3/questions/async_fifo_v1/mutants/m6_full_ignored_overwrite.sv", change = "full ignored overwrite", classification = "killable", gold_tb_errors = 47}
+]
+
+[[questions]]
+id = "crc_packet_parser_v1"
+layer = "l3"
+module = "crc_packet_parser"
+spec = "eval/b3/questions/crc_packet_parser_v1/spec.md"
+gold_rtl = "eval/b3/questions/crc_packet_parser_v1/gold/crc_packet_parser.sv"
+gold_tb = "eval/b3/questions/crc_packet_parser_v1/gold/tb_crc_packet_parser.sv"
+traceability = "eval/b3/questions/crc_packet_parser_v1/traceability.md"
+mutants = [
+  {id = "m1_crc_poly_wrong", path = "eval/b3/questions/crc_packet_parser_v1/mutants/m1_crc_poly_wrong.sv", change = "crc poly wrong", classification = "killable", gold_tb_errors = 59},
+  {id = "m2_sync_accepts_any_byte", path = "eval/b3/questions/crc_packet_parser_v1/mutants/m2_sync_accepts_any_byte.sv", change = "sync accepts any byte", classification = "killable", gold_tb_errors = 17},
+  {id = "m3_len_limit_off_by_one", path = "eval/b3/questions/crc_packet_parser_v1/mutants/m3_len_limit_off_by_one.sv", change = "len limit off by one", classification = "killable", gold_tb_errors = 5},
+  {id = "m4_crc_error_outputs_packet", path = "eval/b3/questions/crc_packet_parser_v1/mutants/m4_crc_error_outputs_packet.sv", change = "crc error outputs packet", classification = "killable", gold_tb_errors = 51},
+  {id = "m5_err_count_not_incremented", path = "eval/b3/questions/crc_packet_parser_v1/mutants/m5_err_count_not_incremented.sv", change = "err count not incremented", classification = "killable", gold_tb_errors = 3},
+  {id = "m6_ready_high_during_output", path = "eval/b3/questions/crc_packet_parser_v1/mutants/m6_ready_high_during_output.sv", change = "ready high during output", classification = "killable", gold_tb_errors = 1}
+]
+
+[[questions]]
+id = "pwm_capture_v1"
+layer = "l3"
+module = "pwm_capture"
+spec = "eval/b3/questions/pwm_capture_v1/spec.md"
+gold_rtl = "eval/b3/questions/pwm_capture_v1/gold/pwm_capture.sv"
+gold_tb = "eval/b3/questions/pwm_capture_v1/gold/tb_pwm_capture.sv"
+traceability = "eval/b3/questions/pwm_capture_v1/traceability.md"
+mutants = [
+  {id = "m1_period_off_by_one", path = "eval/b3/questions/pwm_capture_v1/mutants/m1_period_off_by_one.sv", change = "period off by one", classification = "killable", gold_tb_errors = 7},
+  {id = "m2_high_off_by_one", path = "eval/b3/questions/pwm_capture_v1/mutants/m2_high_off_by_one.sv", change = "high off by one", classification = "killable", gold_tb_errors = 7},
+  {id = "m3_overflow_never_sets", path = "eval/b3/questions/pwm_capture_v1/mutants/m3_overflow_never_sets.sv", change = "overflow never sets", classification = "killable", gold_tb_errors = 2},
+  {id = "m4_clear_flags_ignored", path = "eval/b3/questions/pwm_capture_v1/mutants/m4_clear_flags_ignored.sv", change = "clear flags ignored", classification = "killable", gold_tb_errors = 8},
+  {id = "m5_enable_ignored", path = "eval/b3/questions/pwm_capture_v1/mutants/m5_enable_ignored.sv", change = "enable ignored", classification = "killable", gold_tb_errors = 7},
+  {id = "m6_irq_enable_ignored", path = "eval/b3/questions/pwm_capture_v1/mutants/m6_irq_enable_ignored.sv", change = "irq enable ignored", classification = "killable", gold_tb_errors = 1}
+]
+
+[[regression]]
+id = "prog_counter_v1"
+source = "B2 eval set (gen-b2-eval), same-protocol rerun per preregistration section 4"
+
+[[regression]]
+id = "prog_counter_v2"
+source = "B2 eval set (gen-b2-eval), same-protocol rerun per preregistration section 4"
+
+[[regression]]
+id = "sync_fifo_v1"
+source = "B2 eval set (gen-b2-eval), same-protocol rerun per preregistration section 4"
+
+[[regression]]
+id = "sync_fifo_v2"
+source = "B2 eval set (gen-b2-eval), same-protocol rerun per preregistration section 4"
+
+[[regression]]
+id = "uart_v1"
+source = "B2 eval set (gen-b2-eval), same-protocol rerun per preregistration section 4"
+
+[[regression]]
+id = "uart_v2"
+source = "B2 eval set (gen-b2-eval), same-protocol rerun per preregistration section 4"

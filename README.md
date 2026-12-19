@@ -20,7 +20,8 @@
 **方向 B（设计生成）推进中**，设计依据 [docs/design-gen-design.md](docs/design-gen-design.md)：
 
 - B1 生成管线骨架已落地：规格格式与完整性校验、产物正向白名单、门禁链（路径白名单 → 危险构造扫描 → 接口对齐 → lint → Yosys 综合 → simrun 判定）、MCP 工具 `gen_spec_check` / `gen_gate` / `gen_register`（判定 TB 来源必填，生成 TB 禁止注册为判定，降级判定不计通过率）；示例见 `specs/counter_v1.md` 与 `gen/counter_v1/`
-- B2 自写小模块生成评测（金 TB 判定，测一次通过率与失败分类）为下一步；B3 生成加调试闭环以 B2 数据为立项门槛，B4 再做外部基准抽样对照
+- B2 生成基线已测：正式门禁口径 0/6，失败来自门禁误报与运行超时而非已观测生成行为（scan 误报已修）
+- B3 生成加调试闭环推进中，设计依据 [docs/design-gen-b3-design.md](docs/design-gen-b3-design.md)：B3a 状态机接线与失败分类、B3b 策略草图/证据效用/外层重规划、B3c 步级预算与心跳已落地；B3d 评测题集（12 题三层难度、金 TB、变异 campaign）与预注册协议已冻结于 `eval/b3/`，正式评测 B3e 未运行；B4 再做外部基准抽样对照
 
 **基础设施**：本地 MCP stdio 服务共 18 个工具（见「接入 Claude Code / DeepSeek Harness」节）；CI 在 push 到 main 与 PR 时运行 22 个测试模块加 MCP smoke（含 opensim/simrun 真工具测试，CI 内安装 Verilator/Icarus/cocotb）。
 
