@@ -844,19 +844,35 @@ _CLAIM_STOPWORDS = {
 }
 
 
-def _claim_identifiers(text: str) -> list[str]:
-    """Signal-like identifiers in a claim (deterministic, ordered)."""
+_CLAIM_LITERAL_RE = re.compile(
+    r"\d+'[sS]?[bBoOdDhH][0-9a-fA-FxXzZ_?]+|'[^']*'|\"[^\"]*\"")
+_CLAIM_MODULE_RE = re.compile(r"\bmodule\s+([A-Za-z_][A-Za-z0-9_]*)")
+
+
+def _claim_identifiers(text: str,
+                       exclude: set[str] | None = None) -> list[str]:
+    """Signal-like identifiers in a claim (deterministic, ordered).
+
+    Sized literals (8'hFE) and quoted strings are stripped first and
+    ``exclude`` (module names / citation file stems) dropped: both
+    were false-warning sources in the 2026-12-16 eval (8/18), since
+    cited lines inside a module rarely repeat its name and literal
+    fragments are not signals.
+    """
+    exclude = exclude or set()
+    text = _CLAIM_LITERAL_RE.sub(" ", text or "")
     seen: list[str] = []
-    for tok in _CLAIM_IDENT_RE.findall(text or ""):
-        if tok.lower() in _CLAIM_STOPWORDS or tok in seen:
+    for tok in _CLAIM_IDENT_RE.findall(text):
+        if tok.lower() in _CLAIM_STOPWORDS or tok in seen \
+                or tok in exclude:
             continue
         if "_" in tok or any(c.isupper() for c in tok[1:]) or tok.isupper():
             seen.append(tok)
     if seen:
         return seen
-    for tok in _CLAIM_IDENT_RE.findall(text or ""):
+    for tok in _CLAIM_IDENT_RE.findall(text):
         if len(tok) >= 4 and tok.lower() not in _CLAIM_STOPWORDS \
-                and tok not in seen:
+                and tok not in seen and tok not in exclude:
             seen.append(tok)
     return seen
 
@@ -885,7 +901,6 @@ def check_claim(conclusion: str, path: str, start_line: int,
     if chunk_store is None or not chunks:
         base["warnings"] = ["no chunk index available; claim unchecked"]
         return base
-    identifiers = _claim_identifiers(conclusion)
     cited_text_parts: list[str] = []
     warnings: list[str] = []
     for cite_path, cite_start, cite_end in citations:
@@ -912,6 +927,9 @@ def check_claim(conclusion: str, path: str, start_line: int,
                 if c.start_line <= cite_end and c.end_line >= cite_start)
         base["citations"].append(entry)
     cited_text = "\n".join(cited_text_parts)
+    exclude = {Path(c[0]).stem for c in citations}
+    exclude.update(_CLAIM_MODULE_RE.findall(cited_text))
+    identifiers = _claim_identifiers(conclusion, exclude=exclude)
     found = [i for i in identifiers
              if re.search(rf"\b{re.escape(i)}\b", cited_text)]
     overlap = (len(found) / len(identifiers)) if identifiers else None
