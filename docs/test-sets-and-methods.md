@@ -77,6 +77,14 @@
   外层重规划触发 4/24、成功 0/4，消融未跑，不宣称增益。
   L2/L3 正式 0/16 后查明为判定契约缺陷（第 8 节），最终 RTL
   诊断判定 23/24 pass（L2/L3 15/16），正式口径不变。
+- L2/L3 正式重跑（2026-12-20，新 digest `e55f233f…` 预注册，
+  与原 3/24 分列不合并）：端到端成功 3/16（L2 1/8、L3 2/8），
+  一次通过 0/16（口径见第 6 节）；第 0 轮全链门禁 pass 1/16
+  （杀伤 0/6），至少一轮全链门禁 pass 11/16，最终轮门禁
+  pass 7/16，最终失败类 sim:behavior 1/16。这是跨 digest
+  对照（新 digest、PR #32、VM 重启样本替换），非同 digest
+  消融，不能单独证明旧 0/16 归因，只能说与原始日志的接线
+  缺陷证据一致。
 
 ## 5. 外部基准库
 
@@ -118,6 +126,15 @@
 - **失败分类**：canonical enum 18 类（whitelist/scan/interface/
   lint/synth/sim/tb_quality/tool/runtime/safety/spec 等），
   主失败类 + `all_diagnostics` 审计，逐类 fixture。
+- **计数口径**（2026-12-20 吸收 L2/L3 重跑验收高项后定义）：
+  一次通过（first_pass）= 第 0 轮（任何修复前）全链门禁 pass
+  且杀伤 ≥5/6 且金基线干净；首轮门禁 pass = 只看第 0 轮
+  全链门禁（whitelist→scan→interface→lint→synth→sim，
+  `counts_as_pass`），不含杀伤/金基线；至少一轮门禁 pass =
+  任一已评估轮次全链门禁 pass，后续修复可回归，与最终轮
+  门禁 pass 分开报；结果表「pass（N 轮）」的 N 是成功前
+  修复轮数，N≥1 不是一次通过。端到端成功 = 最终轮全链
+  门禁 pass 且杀伤/金基线达标。
 - **正式与诊断口径**：正式分数只认预注册协议全程结果；诊断
   直跑（绕门禁、只重跑判定等）只作失败分类与分布证据，
   不改判、不报成功率。报告必须声明口径。
@@ -177,7 +194,8 @@
 
 - 现场真实项目验证未跑：VCS 后端、TraceWeave 接缝、license
   broker 只有设计附录，阈值校准等两周计账数据。
-- 生成 TB 杀伤/tb_quality 在 B3e L2/L3 未测得（判定缺陷期）；
+- 生成 TB 杀伤/tb_quality 在原 B3e L2/L3 未测得（判定缺陷
+  期），已在新 digest 重跑中测得（最终 tb_quality:weak 4/16）；
   波形抽查证据层未执行，原始波形不进模型。
 - 外层重规划增益未测（compute-matched 消融未跑）；
   async_fifo 约束区合规未审。
