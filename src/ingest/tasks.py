@@ -344,6 +344,13 @@ class StopLimits:
     debug_rounds: int | None = 20
     no_progress_rounds: int | None = NO_PROGRESS_ROUNDS
     total_tokens: int | None = TOKEN_BUDGET
+    # Metering basis for the total_tokens dimension. "total" (default,
+    # legacy) compares the harness total including cache read.
+    # "non_cache" excludes cache-read tokens when the harness ledger
+    # carries the split: cache read was 91-94% of the B3e/L2L3 ledger,
+    # so the total mostly rationed cache hits. Opt-in via config;
+    # the A5 enabled default and thresholds are unchanged.
+    token_basis: str = "total"
     sim_consecutive_timeouts: int | None = SIM_CONSECUTIVE_TIMEOUTS
     sim_runs_per_round: int | None = SIM_RUNS_PER_ROUND
     sim_seconds_total: float | None = SIM_SECONDS_TOTAL
@@ -362,6 +369,10 @@ class StopLimits:
         object.__setattr__(self, "sim_seconds_total", _positive_or_none(
             self.sim_seconds_total, "stop.sim_seconds_total",
             integer=False))
+        if self.token_basis not in ("total", "non_cache"):
+            raise TaskError(
+                f"stop.token_basis: expected 'total' or 'non_cache', "
+                f"got {self.token_basis!r}")
 
     def round_budget(self, tier: str) -> int | None:
         return {"lookup": self.lookup_rounds,
@@ -376,6 +387,7 @@ class StopLimits:
                               "debug": self.debug_rounds},
             "no_progress_rounds": self.no_progress_rounds,
             "total_tokens": self.total_tokens,
+            "token_basis": self.token_basis,
             "sim_consecutive_timeouts": self.sim_consecutive_timeouts,
             "sim_runs_per_round": self.sim_runs_per_round,
             "sim_seconds_total": self.sim_seconds_total,
@@ -414,6 +426,7 @@ def effective_limits(state: Mapping[str, Any],
         "tier": tier,
         "rounds": plus(base_rounds, grants["rounds"]),
         "total_tokens": plus(limits.total_tokens, grants["tokens"]),
+        "token_basis": limits.token_basis,
         "no_progress_rounds": plus(limits.no_progress_rounds,
                                    grants["no_progress_rounds"]),
         "sim_consecutive_timeouts": plus(
@@ -447,6 +460,45 @@ def harness_total_tokens(state: Mapping[str, Any]) -> int | None:
     base = int(ledger.get("total_tokens") or 0)
     base_rounds = int(ledger.get("base_rounds_total") or 0)
     return base + max(0, _rounds_total_tokens(state) - base_rounds)
+
+
+SPLIT_FIELDS = ("input_tokens", "output_tokens", "cache_read_tokens",
+                "cache_write_tokens")
+
+
+def harness_usage_split(state: Mapping[str, Any]) -> dict[str, int] | None:
+    """Split harness ledger (input/output/cache read/write), or None.
+
+    Present only when the harness wrote the split via
+    write_harness_usage; a legacy total-only ledger returns None and
+    every consumer falls back to the total. Cache read is always
+    reported separately so a total is never mistaken for billable
+    work (B3e: 91-94% of the ledger was cache read).
+    """
+    ledger = state.get("harness_ledger")
+    if not isinstance(ledger, Mapping):
+        return None
+    if not any(name in ledger for name in SPLIT_FIELDS):
+        return None
+    return {name: int(ledger.get(name) or 0) for name in SPLIT_FIELDS}
+
+
+def token_basis_value(state: Mapping[str, Any],
+                      limits: StopLimits) -> int | None:
+    """Tokens counted against the total_tokens limit, per basis.
+
+    "total": the harness total. "non_cache": total minus cache read
+    when the split is known (rounds-ledger delta on top of the split
+    write is packed+output, already non-cache); without a split it
+    falls back to the total rather than guessing a cache share.
+    """
+    total = harness_total_tokens(state)
+    if total is None or limits.token_basis != "non_cache":
+        return total
+    split = harness_usage_split(state)
+    if split is None:
+        return total
+    return max(0, total - split["cache_read_tokens"])
 
 
 def _consecutive_same_signature(state: Mapping[str, Any]) -> tuple[int, str]:
@@ -529,11 +581,21 @@ def evaluate_stop(state: Mapping[str, Any],
     tool_row = ((state.get("tool_calls") or {}).get("by_round") or {}
                 ).get(str(round_no)) or {}
     harness_total = harness_total_tokens(state)
+    split = harness_usage_split(state)
+    basis_value = token_basis_value(state, limits)
     usage = {
         "rounds": len(rounds),
         "reserved_rounds": reserved_rounds,
         "rounds_used": len(rounds) + reserved_rounds,
         "harness_total_tokens": harness_total,
+        "harness_usage_split": split,
+        "cache_read_tokens": (split["cache_read_tokens"]
+                              if split else None),
+        "cache_read_share": (
+            round(split["cache_read_tokens"] / harness_total, 4)
+            if split and harness_total else None),
+        "token_basis": limits.token_basis,
+        "token_basis_value": basis_value,
         "rounds_total_tokens": _rounds_total_tokens(state),
         "consecutive_same_signature": consecutive,
         "last_signature": last_signature,
@@ -573,9 +635,9 @@ def evaluate_stop(state: Mapping[str, Any],
 
     check("rounds", usage["rounds_used"], eff["rounds"],
           f"round limit for tier {eff['tier']}")
-    if harness_total is not None:
-        check("total_tokens", harness_total, eff["total_tokens"],
-              "harness total tokens")
+    if basis_value is not None:
+        check("total_tokens", basis_value, eff["total_tokens"],
+              f"harness tokens ({limits.token_basis} basis)")
     check("no_progress", consecutive, eff["no_progress_rounds"],
           "consecutive rounds with the same failure signature")
     check("sim_consecutive_timeouts",
@@ -702,10 +764,14 @@ def usage_summary(state: Mapping[str, Any],
     eff = effective_limits(state, limits)
     consecutive, last_signature = _consecutive_same_signature(state)
     harness_total = harness_total_tokens(state)
+    split = harness_usage_split(state)
     # Marker basis: harness ledger when written (M1), else the rounds
     # ledger so legacy states still show a marker; enforcement itself
-    # errors on a missing ledger instead of using this fallback.
-    token_basis = harness_total if harness_total is not None else total
+    # errors on a missing ledger instead of using this fallback. With
+    # token_basis="non_cache" and a split ledger, cache read is
+    # excluded from the marker exactly as in evaluate_stop.
+    basis_value = token_basis_value(state, limits)
+    token_basis = basis_value if basis_value is not None else total
     sim = state.get("sim") or {}
     stop = state.get("stop") or {}
     return {
@@ -715,6 +781,14 @@ def usage_summary(state: Mapping[str, Any],
         "output_tokens": output_total,
         "total_tokens": total,
         "harness_total_tokens": harness_total,
+        "harness_usage_split": split,
+        "cache_read_tokens": (split["cache_read_tokens"]
+                              if split else None),
+        "cache_read_share": (
+            round(split["cache_read_tokens"] / harness_total, 4)
+            if split and harness_total else None),
+        "token_basis": limits.token_basis,
+        "token_basis_value": basis_value,
         "round_budget": eff["rounds"],
         "over_round_budget": bool(
             eff["rounds"] is not None and len(rounds) >= eff["rounds"]),
@@ -1264,6 +1338,47 @@ class TaskStore:
                     "the total below deterministic accounting")
             state["harness_ledger"] = {
                 "total_tokens": total_tokens,
+                "base_rounds_total": rounds_total,
+                "source": "harness_cli", "by": str(by or "harness"),
+                "updated_at": _utc_now(),
+            }
+            return self._save(state)
+
+    def write_harness_usage(self, task_id: str, *,
+                            input_tokens: int, output_tokens: int,
+                            cache_read_tokens: int = 0,
+                            cache_write_tokens: int = 0,
+                            by: str = "harness") -> dict[str, Any]:
+        """Write the split harness ledger (cache read single-listed).
+
+        Same authority as write_harness_total (harness loop only, not
+        an MCP tool); total_tokens is derived as the split sum so the
+        two ledgers can never disagree. The non-cache part must cover
+        the deterministic rounds ledger.
+        """
+        values = {"input_tokens": input_tokens,
+                  "output_tokens": output_tokens,
+                  "cache_read_tokens": cache_read_tokens,
+                  "cache_write_tokens": cache_write_tokens}
+        for name, value in values.items():
+            if isinstance(value, bool) or not isinstance(value, int) \
+                    or value < 0:
+                raise TaskError(
+                    f"harness {name} must be a non-negative integer, "
+                    f"got {value!r}")
+        with self._locked(task_id):
+            state = self.get(task_id)
+            rounds_total = _rounds_total_tokens(state)
+            non_cache = (input_tokens + output_tokens
+                         + cache_write_tokens)
+            if non_cache < rounds_total:
+                raise TaskError(
+                    f"harness non-cache tokens {non_cache} below the "
+                    f"rounds ledger total {rounds_total}; refusing to "
+                    "lower accounting below deterministic records")
+            state["harness_ledger"] = {
+                **values,
+                "total_tokens": non_cache + cache_read_tokens,
                 "base_rounds_total": rounds_total,
                 "source": "harness_cli", "by": str(by or "harness"),
                 "updated_at": _utc_now(),

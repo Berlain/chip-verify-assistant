@@ -182,10 +182,16 @@
    的 compile_error 与门禁拦截，再谈模型能力。
 4. **预算软上限与计量口径**：400k 上限在轮次边界检查，实际
    消耗冲到 813k；harness 账 91.4% 为 cache read。预算结论
-   须声明计量口径，步级硬判死与 cache 分账待修。
+   须声明计量口径。修复（计量/预算执行 PR）：cache read 分账
+   单列（split ledger，`token_basis="non_cache"` 可选口径，
+   默认 `total` 不变）；评测 harness 侧 `TokenMeter` 在计量点
+   硬停、步级 watchdog 硬杀进程组、心跳回调硬判死，均为
+   opt-in，不改 A5 observe-only 边界。后续正式评测预注册须
+   声明 token 口径（total 或 non_cache）与硬执行开关。
 5. **单步超长**（B2 UART）：单步输出 88,855 token 撞 600s
    超时，外观与挂死无异。步级 output/墙钟预算 + 心跳区分
-   慢与死（B3c 落地）。
+   慢与死（B3c 落地）；B3e 单步最长 3016s 证明事后分类不
+   等于执行，硬杀见第 4 条。
 6. **天花板效应**：自写 18、RTLRepairBench 20、B2 行为层均
    满分或近满分，区分度靠加难（B3 三层）与过程指标
    （轮次、token、失败分类），不靠修复率单指标。
