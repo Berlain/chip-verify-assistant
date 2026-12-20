@@ -15,6 +15,7 @@ edited). A generated TB can never be registered as the verdict TB;
 
 from __future__ import annotations
 
+import difflib
 import json
 import os
 import re
@@ -33,7 +34,39 @@ except ModuleNotFoundError:  # pragma: no cover - py<3.11 site fallback
 
 SPEC_SCHEMA_VERSION = 1
 VERDICT_SOURCES = ("gold_tb", "human_tb", "degraded")
-LINE_LIMITS = {"rtl": 400, "tb": 600, "assert": 200}
+# Line limits (2026-12-20 tiering): RTL stays a hard cap against
+# runaway generation; TB/SVA are soft warnings only -- B3e showed
+# 21/24 first-gate failures were TB/SVA line overruns, punishing
+# thorough testbenches. Real constraints are token/review cost,
+# accounted elsewhere, not line count.
+LINE_LIMITS = {"rtl": 400}
+SOFT_LINE_LIMITS = {"tb": 600, "assert": 200}
+
+# Coding rules baked into generation prompts (deterministic
+# failures prevented at the source, not repaired by model rounds).
+CODING_RULES = (
+    "explicit widths on every literal and expression; no implicit "
+    "width extension or truncation",
+    "always_ff for sequential logic with non-blocking assigns; "
+    "always_comb for combinational logic with blocking assigns",
+    "every file ends with exactly one newline; no tabs; no "
+    "trailing whitespace",
+    "ports exactly as the spec interface table: same names, "
+    "directions and widths; no extra ports",
+    "no lint waiver comments (lint_off/lint_save/pragma); "
+    "waivers are harness-held only",
+    "no force/release/bind/defparam/DPI/hierarchical references",
+)
+
+
+def generation_rules(spec: Spec) -> str:
+    """Deterministic coding-rules block for generation prompts."""
+    ports = "\n".join(
+        f"- {p['name']}: {p['dir']} width={p['width']}"
+        for p in spec.interface)
+    rules = "\n".join(f"- {r}" for r in CODING_RULES)
+    return (f"Module {spec.module} interface (sole truth):\n{ports}\n"
+            f"Coding rules (hard):\n{rules}\n")
 SEMANTIC_KEYS = ("reset", "latency", "handshake", "overflow",
                  "undefined_inputs")
 _SPEC_FIELDS = {"schema_version", "spec_id", "module", "interface",
@@ -283,18 +316,26 @@ def _check_whitelist(root: Path, spec: Spec) -> Stage:
                 problems.append(
                     f"non-whitelisted artifact: "
                     f"{found.relative_to(base)}")
+    warnings: list[str] = []
     for kind, path in paths.items():
         if path.is_file():
             count = len(path.read_text(encoding="utf-8",
                                        errors="replace").splitlines())
-            if count > LINE_LIMITS[kind]:
+            if kind in LINE_LIMITS and count > LINE_LIMITS[kind]:
                 problems.append(
-                    f"{kind} {count} lines exceeds limit "
+                    f"{kind} {count} lines exceeds hard limit "
                     f"{LINE_LIMITS[kind]} (E2)")
+            elif kind in SOFT_LINE_LIMITS and \
+                    count > SOFT_LINE_LIMITS[kind]:
+                warnings.append(
+                    f"{kind} {count} lines over soft limit "
+                    f"{SOFT_LINE_LIMITS[kind]} (recorded, not gated)")
     if problems:
-        return Stage("whitelist", "fail", "; ".join(problems))
+        return Stage("whitelist", "fail", "; ".join(problems),
+                     {"soft_warnings": warnings})
     return Stage("whitelist", "pass",
-                 "artifacts within positive whitelist and line limits")
+                 "artifacts within positive whitelist and line limits",
+                 {"soft_warnings": warnings} if warnings else {})
 
 
 def _strip_comments_and_strings(text: str) -> tuple[str, str]:
@@ -346,6 +387,47 @@ def _strip_comments_and_strings(text: str) -> tuple[str, str]:
             no_comments.append(text[i])
             i += 1
     return "".join(code), "".join(no_comments)
+
+
+def normalize_artifacts(root: Path, spec: Spec) -> Stage:
+    """Deterministic format pre-repair (orchestration layer).
+
+    Fixes EOF newline, trailing whitespace and leading tabs before
+    the gate chain. Diff is archived under data/gen/; this stage
+    never counts as a repair round and never calls a model.
+    """
+    records = []
+    for kind, path in artifact_paths(root, spec).items():
+        if not path.is_file():
+            continue
+        before = path.read_text(encoding="utf-8", errors="replace")
+        lines = []
+        for line in before.splitlines():
+            stripped = line.rstrip()
+            lead = len(stripped) - len(stripped.lstrip("\t "))
+            head = stripped[:lead].expandtabs(2)
+            lines.append(head + stripped[lead:])
+        after = "\n".join(lines).rstrip("\n") + "\n" if lines else ""
+        if after != before:
+            path.write_text(after, encoding="utf-8")
+            diff = "".join(difflib.unified_diff(
+                before.splitlines(keepends=True),
+                after.splitlines(keepends=True),
+                fromfile=f"{kind}/before", tofile=f"{kind}/after"))
+            records.append({"kind": kind, "file": path.name,
+                            "diff": diff[:4000]})
+    if records:
+        out_dir = root / "data" / "gen"
+        out_dir.mkdir(parents=True, exist_ok=True)
+        archive = out_dir / f"{spec.spec_id}.normalize.json"
+        archive.write_text(json.dumps(
+            {"spec_id": spec.spec_id, "counts_repair_round": False,
+             "changes": records}, ensure_ascii=False, indent=2),
+            encoding="utf-8")
+    return Stage("normalize", "pass",
+                 f"{len(records)} artifact(s) format-normalized",
+                 {"counts_repair_round": False,
+                  "changed": [r["kind"] for r in records]})
 
 
 def _scan_artifacts(root: Path, spec: Spec) -> Stage:
@@ -419,24 +501,40 @@ def _interface_stage(root: Path, spec: Spec, timeout_s: float) -> Stage:
     actual = {name: (p.get("direction"), len(p.get("bits") or []))
               for name, p in (module.get("ports") or {}).items()}
     problems = []
+    diff: list[dict[str, Any]] = []
     for port in spec.interface:
         name = port["name"]
-        if name not in actual:
-            problems.append(f"missing port {name}")
-            continue
-        direction, width = actual[name]
         want_dir = {"in": "input", "out": "output",
                     "inout": "inout"}[port["dir"]]
+        if name not in actual:
+            problems.append(f"missing port {name}")
+            diff.append({"kind": "missing_port", "port": name,
+                         "expected": {"dir": want_dir,
+                                      "width": port["width"]},
+                         "actual": None})
+            continue
+        direction, width = actual[name]
         if direction != want_dir:
             problems.append(f"port {name} dir {direction} != {want_dir}")
+            diff.append({"kind": "direction", "port": name,
+                         "expected": want_dir, "actual": direction})
         if isinstance(port["width"], int) and width != port["width"]:
             problems.append(
                 f"port {name} width {width} != {port['width']}")
+            diff.append({"kind": "width", "port": name,
+                         "expected": port["width"], "actual": width})
     extra = set(actual) - {p["name"] for p in spec.interface}
     if extra:
         problems.append(f"extra ports {sorted(extra)}")
+        diff.extend({"kind": "extra_port", "port": n,
+                     "expected": None,
+                     "actual": {"dir": actual[n][0],
+                                "width": actual[n][1]}}
+                    for n in sorted(extra))
     if problems:
-        return Stage("interface", "fail", "; ".join(problems))
+        return Stage("interface", "fail", "; ".join(problems),
+                     {"evidence": {"type": "interface_diff",
+                                   "diff": diff}})
     return Stage("interface", "pass", "ports match spec interface table",
                  {"ports": {k: {"dir": v[0], "width": v[1]}
                             for k, v in sorted(actual.items())}})
@@ -452,13 +550,26 @@ def _lint_stage(root: Path, spec: Spec, timeout_s: float) -> Stage:
              spec.module, str(rtl)],
             cwd=Path(tmp), timeout_s=timeout_s, env=_tool_env())
     warnings = [ln for ln in out.splitlines() if "%Warning" in ln]
+    diagnostics = []
+    for ln in out.splitlines():
+        m = re.match(r"%(Warning|Error)(?:-([A-Z0-9_]+))?: "
+                     r"([^:\s]+):(\d+)(?::(\d+))?: (.*)", ln)
+        if m:
+            diagnostics.append({
+                "severity": m.group(1).lower(),
+                "rule": m.group(2) or m.group(1).upper(),
+                "file": Path(m.group(3)).name,
+                "line": int(m.group(4)),
+                "message": m.group(6)[:200]})
+    evidence = {"evidence": {"type": "lint_diagnostics",
+                             "diagnostics": diagnostics[:20]},
+                "warnings": warnings[:20]}
     if code is None:
         return Stage("lint", "error", out)
     if code != 0:
-        return Stage("lint", "fail", out[-800:],
-                     {"warnings": warnings[:20]})
+        return Stage("lint", "fail", out[-800:], evidence)
     return Stage("lint", "pass", f"{len(warnings)} warning(s) recorded",
-                 {"warnings": warnings[:20]})
+                 evidence)
 
 
 def _synth_stage(root: Path, spec: Spec, timeout_s: float) -> Stage:
@@ -546,7 +657,7 @@ def gen_gate(root: Path, spec_id: str, *, verdict_source: str | None = None,
              timeout_s: float = 60.0) -> dict[str, Any]:
     """Run the B1 gate chain; sim verdict only with a verdict source."""
     spec = load_spec(root, spec_id)
-    stages: list[Stage] = []
+    stages: list[Stage] = [normalize_artifacts(root, spec)]
     for stage in (_check_whitelist(root, spec),
                   _scan_artifacts(root, spec)):
         stages.append(stage)
