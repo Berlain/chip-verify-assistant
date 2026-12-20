@@ -99,7 +99,8 @@ class GateTest(unittest.TestCase):
         rtl.write_text(rtl.read_text() + "\ninitial $finish;\n")
         out = gen_gate(self.root, "counter_v1")
         self.assertEqual(out["status"], "fail")
-        self.assertEqual(out["stages"][1]["stage"], "scan")
+        scan = [x for x in out["stages"] if x["stage"] == "scan"]
+        self.assertEqual(scan[0]["status"], "fail")
 
     def test_scan_ignores_denied_words_in_comments_and_strings(self):
         # B2 regression: prose like "no bind" / "after reset release"
@@ -122,20 +123,23 @@ class GateTest(unittest.TestCase):
                        "\ninitial force count_o = 8'd0;\n")
         out = gen_gate(self.root, "counter_v1")
         self.assertEqual(out["status"], "fail")
-        self.assertEqual(out["stages"][1]["stage"], "scan")
+        scan = [x for x in out["stages"] if x["stage"] == "scan"]
+        self.assertEqual(scan[0]["status"], "fail")
         rtl.write_text(rtl.read_text().replace(
             "initial force count_o = 8'd0;",
             "bind counter counter_sva u_sva (.*);"))
         out = gen_gate(self.root, "counter_v1")
         self.assertEqual(out["status"], "fail")
-        self.assertEqual(out["stages"][1]["stage"], "scan")
+        scan = [x for x in out["stages"] if x["stage"] == "scan"]
+        self.assertEqual(scan[0]["status"], "fail")
 
     def test_whitelist_rejects_extra_artifact(self):
         extra = self.root / "gen" / "counter_v1" / "rtl" / "evil.sv"
         extra.write_text("module evil; endmodule\n")
         out = gen_gate(self.root, "counter_v1")
         self.assertEqual(out["status"], "fail")
-        self.assertEqual(out["stages"][0]["stage"], "whitelist")
+        wl = [x for x in out["stages"] if x["stage"] == "whitelist"]
+        self.assertEqual(wl[0]["status"], "fail")
 
     def test_interface_mismatch_classified(self):
         rtl = self.root / "gen" / "counter_v1" / "rtl" / "counter.sv"
@@ -145,7 +149,55 @@ class GateTest(unittest.TestCase):
         self.assertEqual(out["status"], "fail", out)
         failed = [s for s in out["stages"] if s["status"] == "fail"]
         self.assertEqual(failed[0]["stage"], "interface")
+        diff = failed[0]["data"]["evidence"]["diff"]
+        self.assertTrue(any(d["kind"] == "width"
+                            and d["port"] == "count_o" for d in diff))
 
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class NormalizeAndLimitsTest(unittest.TestCase):
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.root = make_root(Path(self.tmp.name))
+
+    def tearDown(self):
+        self.tmp.cleanup()
+
+    def test_normalize_fixes_format_and_archives_diff(self):
+        from gen import normalize_artifacts
+        from gen.pipeline import load_spec as ls
+        rtl = self.root / "gen" / "counter_v1" / "rtl" / "counter.sv"
+        rtl.write_text("\t" + rtl.read_text().rstrip("\n") + "   ")
+        stage = normalize_artifacts(self.root, ls(self.root, "counter_v1"))
+        self.assertEqual(stage.status, "pass")
+        self.assertFalse(stage.data["counts_repair_round"])
+        text = rtl.read_text()
+        self.assertTrue(text.endswith("\n"))
+        self.assertNotIn("\t", text.splitlines()[0][:2])
+        self.assertTrue((self.root / "data" / "gen"
+                         / "counter_v1.normalize.json").is_file())
+
+    def test_tb_over_soft_limit_warns_not_fails(self):
+        tb = self.root / "gen" / "counter_v1" / "tb" / "counter_tb.sv"
+        tb.write_text(tb.read_text() + "// filler\n" * 700)
+        out = gen_gate(self.root, "counter_v1")
+        wl = [x for x in out["stages"] if x["stage"] == "whitelist"][0]
+        self.assertEqual(wl["status"], "pass", out)
+        self.assertTrue(wl["data"]["soft_warnings"])
+
+    def test_rtl_over_hard_limit_fails(self):
+        rtl = self.root / "gen" / "counter_v1" / "rtl" / "counter.sv"
+        rtl.write_text(rtl.read_text() + "// filler\n" * 500)
+        out = gen_gate(self.root, "counter_v1")
+        self.assertEqual(out["status"], "fail")
+
+    def test_generation_rules_carry_interface_and_rules(self):
+        from gen import generation_rules
+        from gen.pipeline import load_spec as ls
+        text = generation_rules(ls(self.root, "counter_v1"))
+        self.assertIn("count_o", text)
+        self.assertIn("explicit widths", text)
+        self.assertIn("no lint waiver", text)
