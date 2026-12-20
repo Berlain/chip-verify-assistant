@@ -1,7 +1,7 @@
 `timescale 1ns/1ps
 // Self-checking TB for axil_reg_slave. Plays an AXI4-Lite master:
 // AW/W in either order, response backpressure, bounded waits so a
-// broken slave fails checks instead of hanging the TB.
+// broken slave fails simrun_checks instead of hanging the TB.
 module tb_axil_reg_slave;
     reg clk = 1'b0;
     reg rst_n = 1'b0;
@@ -35,18 +35,18 @@ module tb_axil_reg_slave;
 
     always #5 clk = ~clk;
 
-    integer checks = 0;
-    integer errors = 0;
+    integer simrun_checks = 0;
+    integer simrun_errors = 0;
 
     task check;
         input cond;
         input [8*64-1:0] label;
         begin
-            checks = checks + 1;
+            simrun_checks = simrun_checks + 1;
             if (cond === 1'b1) begin
                 $display("ok: %0s", label);
             end else begin
-                errors = errors + 1;
+                simrun_errors = simrun_errors + 1;
                 $display("FAIL: %0s (awr=%b wr=%b bv=%b bresp=%b arr=%b rv=%b rdata=%h rresp=%b)",
                          label, awready_o, wready_o, bvalid_o, bresp_o,
                          arready_o, rvalid_o, rdata_o, rresp_o);
@@ -164,8 +164,8 @@ module tb_axil_reg_slave;
     initial begin
         #500000;
         $display("FAIL: watchdog timeout");
-        errors = errors + 1;
-        $display("checks=%0d errors=%0d", checks, errors);
+        simrun_errors = simrun_errors + 1;
+        $display("checks=%0d errors=%0d", simrun_checks, simrun_errors);
         $finish;
     end
 
@@ -294,7 +294,7 @@ module tb_axil_reg_slave;
         axi_write(8'h0C, 32'hCAFEBABE, 4'b1111, 2'b00, 2, 0, "write after async reset");
         axi_read (8'h0C, 32'hCAFEBABE, 2'b00, 0, "usable after async reset");
 
-        $display("checks=%0d errors=%0d", checks, errors);
+        $display("checks=%0d errors=%0d", simrun_checks, simrun_errors);
         $finish;
     end
 endmodule

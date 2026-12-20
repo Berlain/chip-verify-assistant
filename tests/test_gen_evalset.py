@@ -9,7 +9,8 @@ import unittest
 from pathlib import Path
 
 from src.gen.evalset import (EvalSetError, leakage_check, load_evalset,
-                             selfcheck, validate_evalset)
+                             selfcheck, validate_evalset,
+                             verdict_contract_check)
 
 SPEC = """---
 schema_version: 1
@@ -50,20 +51,20 @@ endmodule
 TB = """module tb_{module};
   logic clk = 0, rst_n = 0, en_i = 0;
   logic [3:0] count_o;
-  int checks = 0, errors = 0;
+  int simrun_checks = 0, simrun_errors = 0;
   {module} dut (.clk(clk), .rst_n(rst_n), .en_i(en_i),
                 .count_o(count_o));
   always #5 clk = ~clk;
   initial begin
     #12 rst_n = 1;
-    checks++; if (count_o !== 4'd0) errors++;
+    simrun_checks++; if (count_o !== 4'd0) simrun_errors++;
     en_i = 1;
     repeat (3) @(posedge clk);
-    #1 checks++; if (count_o !== 4'd3) errors++;
-    $display("checks=%0d errors=%0d", checks, errors);
+    #1 simrun_checks++; if (count_o !== 4'd3) simrun_errors++;
+    $display("checks=%0d errors=%0d", simrun_checks, simrun_errors);
     $finish;
   end
-  initial begin #10000 $display("checks=%0d errors=%0d", checks, 99);
+  initial begin #10000 $display("checks=%0d errors=%0d", simrun_checks, 99);
     $finish; end
 endmodule
 """
@@ -177,6 +178,22 @@ class EvalSetTest(unittest.TestCase):
         build_set(self.root, gold_tb_errors=0)
         with self.assertRaises(EvalSetError):
             load_evalset(self.root)
+
+    def test_bare_counter_names_rejected_by_verdict_contract(self):
+        # B3e L2/L3 regression: bare checks/errors passes a direct
+        # run but compile-errors under the simrun wrapper, so the
+        # frozen set must reject it at validate time.
+        build_set(self.root)
+        es = load_evalset(self.root)
+        q = es.questions[0]
+        tb = self.root / q.gold_tb
+        tb.write_text(tb.read_text()
+                      .replace("simrun_checks", "checks")
+                      .replace("simrun_errors", "errors"))
+        problems = verdict_contract_check(self.root, q)
+        self.assertEqual(len(problems), 2)
+        self.assertTrue(any("simrun_checks" in p for p in problems))
+        self.assertTrue(validate_evalset(es))
 
     @unittest.skipUnless(shutil.which("iverilog"), "iverilog missing")
     def test_selfcheck_gold_pass_mutants_killed(self):

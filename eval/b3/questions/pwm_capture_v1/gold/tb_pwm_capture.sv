@@ -10,7 +10,7 @@ module tb_pwm_capture;
     reg [15:0] reg_wdata = 0;
     wire reg_ready, irq;
     wire [15:0] reg_rdata;
-    integer checks = 0, errors = 0;
+    integer simrun_checks = 0, simrun_errors = 0;
 
     localparam CTRL = 3'd0, STATUS = 3'd1, PERIOD = 3'd2,
                HIGH = 3'd3, LIMIT = 3'd4;
@@ -26,7 +26,7 @@ module tb_pwm_capture;
 
     initial begin
         #500000;
-        $display("TIMEOUT checks=%0d errors=%0d", checks, errors + 1);
+        $display("TIMEOUT checks=%0d errors=%0d", simrun_checks, simrun_errors + 1);
         $finish;
     end
 
@@ -34,9 +34,9 @@ module tb_pwm_capture;
         input cond;
         input [8*80-1:0] label;
         begin
-            checks = checks + 1;
+            simrun_checks = simrun_checks + 1;
             if (cond !== 1'b1) begin
-                errors = errors + 1;
+                simrun_errors = simrun_errors + 1;
                 $display("FAIL: %0s (t=%0t)", label, $time);
             end
         end
@@ -208,7 +208,7 @@ module tb_pwm_capture;
         reg_rd_chk(LIMIT,  16'hFFFF, "LIMIT default after async reset");
         reg_rd_chk(PERIOD, 16'h0000, "PERIOD default after async reset");
 
-        $display("checks=%0d errors=%0d", checks, errors);
+        $display("checks=%0d errors=%0d", simrun_checks, simrun_errors);
         $finish;
     end
 endmodule

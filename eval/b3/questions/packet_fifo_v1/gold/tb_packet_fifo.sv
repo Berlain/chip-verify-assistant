@@ -1,5 +1,5 @@
 `timescale 1ns/1ps
-// Self-checking TB for packet_fifo. A queue model checks count,
+// Self-checking TB for packet_fifo. A queue model simrun_checks count,
 // valid, ready, head data and head last every cycle; directed
 // phases cover full/backpressure/last, then a randomised stream
 // with random ready backpressure runs against the same model.
@@ -26,18 +26,18 @@ module tb_packet_fifo;
 
     always #5 clk = ~clk;
 
-    integer checks = 0;
-    integer errors = 0;
+    integer simrun_checks = 0;
+    integer simrun_errors = 0;
 
     task check;
         input cond;
         input [8*64-1:0] label;
         begin
-            checks = checks + 1;
+            simrun_checks = simrun_checks + 1;
             if (cond === 1'b1) begin
                 $display("ok: %0s", label);
             end else begin
-                errors = errors + 1;
+                simrun_errors = simrun_errors + 1;
                 $display("FAIL: %0s (count=%0d s_ready=%b m_valid=%b m_data=%h m_last=%b)",
                          label, count_o, s_ready_o, m_valid_o, m_data_o, m_last_o);
             end
@@ -81,9 +81,9 @@ module tb_packet_fifo;
                 if (m_data_o !== 8'd0) cycle_ok = 1'b0;
                 if (m_last_o !== 1'b0) cycle_ok = 1'b0;
             end
-            checks = checks + 1;
+            simrun_checks = simrun_checks + 1;
             if (!cycle_ok) begin
-                errors = errors + 1;
+                simrun_errors = simrun_errors + 1;
                 $display("FAIL: model cycle (count=%0d exp=%0d s_ready=%b exp=%b m_valid=%b exp=%b m_data=%h m_last=%b)",
                          count_o, model_count, s_ready_o, exp_ready,
                          m_valid_o, exp_valid, m_data_o, m_last_o);
@@ -99,7 +99,7 @@ module tb_packet_fifo;
                 q_tail = q_tail + 1;
             end
             if (count_o !== (q_tail - q_head)) begin
-                errors = errors + 1;
+                simrun_errors = simrun_errors + 1;
                 $display("FAIL: count after edge (count=%0d exp=%0d)",
                          count_o, q_tail - q_head);
             end
@@ -117,8 +117,8 @@ module tb_packet_fifo;
     initial begin
         #1000000;
         $display("FAIL: watchdog timeout");
-        errors = errors + 1;
-        $display("checks=%0d errors=%0d", checks, errors);
+        simrun_errors = simrun_errors + 1;
+        $display("checks=%0d errors=%0d", simrun_checks, simrun_errors);
         $finish;
     end
 
@@ -277,7 +277,7 @@ module tb_packet_fifo;
         drive_cycle(1'b0, 8'd0, 1'b0, 1'b1);
         check(count_o === 4'd0, "empty at end");
 
-        $display("checks=%0d errors=%0d", checks, errors);
+        $display("checks=%0d errors=%0d", simrun_checks, simrun_errors);
         $finish;
     end
 endmodule

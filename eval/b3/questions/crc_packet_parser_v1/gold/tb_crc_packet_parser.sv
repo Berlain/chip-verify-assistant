@@ -6,7 +6,7 @@ module tb_crc_packet_parser;
     reg [7:0] in_data = 0;
     wire in_ready, out_valid, out_last, pkt_ok, pkt_err;
     wire [7:0] out_data, err_count, drop_count;
-    integer checks = 0, errors = 0, i;
+    integer simrun_checks = 0, simrun_errors = 0, i;
     reg [7:0] payload [0:15];
 
     crc_packet_parser dut (
@@ -21,7 +21,7 @@ module tb_crc_packet_parser;
 
     initial begin
         #500000;
-        $display("TIMEOUT checks=%0d errors=%0d", checks, errors + 1);
+        $display("TIMEOUT checks=%0d errors=%0d", simrun_checks, simrun_errors + 1);
         $finish;
     end
 
@@ -29,9 +29,9 @@ module tb_crc_packet_parser;
         input cond;
         input [8*80-1:0] label;
         begin
-            checks = checks + 1;
+            simrun_checks = simrun_checks + 1;
             if (cond !== 1'b1) begin
-                errors = errors + 1;
+                simrun_errors = simrun_errors + 1;
                 $display("FAIL: %0s (t=%0t)", label, $time);
             end
         end
@@ -207,7 +207,7 @@ module tb_crc_packet_parser;
         chk(pkt_ok === 1'b1, "parser works after async reset");
         recv_byte(8'h99, 1'b1, "payload after async reset");
 
-        $display("checks=%0d errors=%0d", checks, errors);
+        $display("checks=%0d errors=%0d", simrun_checks, simrun_errors);
         $finish;
     end
 endmodule
