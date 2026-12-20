@@ -3,14 +3,18 @@
 Acceptance fixtures per design-gen-b3-design.md B3d + M11: each
 contract violation is constructed and must be rejected deterministically.
 """
+import json
 import shutil
 import tempfile
 import unittest
 from pathlib import Path
 
+from src.gen.eval_layers import (Checkpoint, Metering, StopPolicy,
+                                 layer_config, smoke_plan)
 from src.gen.evalset import (EvalSetError, leakage_check, load_evalset,
                              selfcheck, validate_evalset,
                              verdict_contract_check)
+from src.gen.replay import discover_artifacts
 
 SPEC = """---
 schema_version: 1
@@ -216,6 +220,79 @@ class RealEvalSetTest(unittest.TestCase):
             self.skipTest("eval/b3 not in this checkout")
         es = load_evalset(root)
         self.assertEqual(validate_evalset(es), [])
+
+
+
+class EvalPyramidTest(unittest.TestCase):
+    """L0/smoke layer wiring: presets, stop policy, metering, checkpoint."""
+
+    def test_smoke_preset(self):
+        cfg = layer_config("smoke")
+        self.assertEqual(cfg.runs_per_question, 1)
+        self.assertEqual(cfg.max_repair_rounds, 3)
+        self.assertEqual(cfg.same_signature_stop, 2)
+        self.assertEqual(cfg.workers, 4)
+        self.assertFalse(cfg.report_success_rate)
+        plan = smoke_plan(["spi_master_v1", "packet_fifo_v1",
+                           "crc_packet_parser_v1", "i2c_target_v1",
+                           "other_v1"])
+        self.assertEqual(len(plan["jobs"]), 4)
+        with self.assertRaises(ValueError):
+            smoke_plan(["spi_master_v1"])
+
+    def test_stop_policy_same_signature_two(self):
+        policy = StopPolicy(layer_config("smoke"))
+        self.assertIsNone(policy.observe("sig-a", "sim:behavior"))
+        policy.begin_repair()
+        self.assertEqual(policy.observe("sig-a", "sim:behavior"),
+                         "same_signature")
+        det = StopPolicy(layer_config("smoke"))
+        det.observe("sig-b", "lint:width")
+        det.begin_repair()
+        self.assertEqual(det.observe("sig-b", "lint:width"),
+                         "deterministic_same_signature")
+
+    def test_metering_true_sum_and_context_trio(self):
+        m = Metering(evidence_tokens_est=100)
+        m.add_transcript(
+            '{"type":"status","phase":"step_end","usage":'
+            '{"inputTokens":10,"outputTokens":5,"cacheReadTokens":90,'
+            '"cacheWriteTokens":1}}\n'
+            '{"type":"status","phase":"step_end","usage":'
+            '{"inputTokens":20,"outputTokens":5,"cacheReadTokens":80}}\n'
+            '{"type":"compaction","note":"compacted"}\n')
+        rec = m.record()
+        self.assertEqual(rec["steps"], 2)
+        self.assertEqual(rec["non_cache_tokens"], 41)
+        self.assertEqual(rec["cache_read_tokens"], 170)
+        self.assertEqual(rec["peak_context_tokens"], 100)
+        self.assertEqual(rec["compaction_events"], 1)
+        self.assertEqual(rec["evidence_share"], 1.0)
+
+    def test_checkpoint_skip_completed(self):
+        with tempfile.TemporaryDirectory() as td:
+            ck = Checkpoint(Path(td), "smoke")
+            plan = [{"spec_id": "a_v1", "run": 1},
+                    {"spec_id": "b_v1", "run": 1}]
+            self.assertEqual(len(ck.pending(plan)), 2)
+            ck.save({"spec_id": "a_v1", "run": 1, "verdict": "pass"})
+            self.assertEqual(ck.pending(plan),
+                             [{"spec_id": "b_v1", "run": 1}])
+            agg = json.loads(
+                (Path(td) / "results-smoke.json").read_text())
+            self.assertEqual(len(agg["results"]), 1)
+
+    def test_discover_artifacts_layout(self):
+        with tempfile.TemporaryDirectory() as td:
+            rtl = (Path(td) / "main" / "spi_master_v1" / "run2" / "ws"
+                   / "gen" / "spi_master_v1" / "rtl" / "spi_master.sv")
+            rtl.parent.mkdir(parents=True)
+            rtl.write_text("module spi_master; endmodule\n")
+            rows = discover_artifacts(Path(td))
+            self.assertEqual(len(rows), 1)
+            self.assertEqual(rows[0]["group"], "main")
+            self.assertEqual(rows[0]["spec_id"], "spi_master_v1")
+            self.assertEqual(rows[0]["run"], 2)
 
 
 if __name__ == "__main__":
