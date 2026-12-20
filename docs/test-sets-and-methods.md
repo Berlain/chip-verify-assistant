@@ -1,0 +1,185 @@
+# 测试集、测试方法与测试基准库
+
+状态：2026-12-20 汇总。数据以仓库与评测报告为准；云端结论是接线与
+基线信号，不等于现场（本地 vLLM qwen + VCS/Verdi）验收。正式口径与
+诊断口径分开记，诊断结果不改正式分数。
+
+## 1. 测试集总览
+
+| 测试集 | 规模 | 用途 | 位置 | 状态 |
+|---|---|---|---|---|
+| A2 注入 bug 题集 | 18 题 | 调试闭环修复率 | `questions/` | 已跑，天花板 |
+| B2 生成题集 | 6 题 | 生成一次通过率基线 | 评测侧（规格/金 TB/变异体） | 已跑，门禁缺陷暴露 |
+| B3d 冻结题集 | 12 题三层 | 生成+调试端到端 | `eval/b3/` | 已冻结，B3e 已跑 |
+| B2 回归组 | 6 题 | 同协议回归对照 | 随 B3 协议 | B3e 同跑，分列 |
+| RTLRepairBench 抽样 | 20 题 | 外部对照 | 评测侧抽样 | 已跑，协议放宽 |
+| 单元/集成测试 | 27 模块 | CI 门禁 | `tests/` | CI 真跑 |
+
+## 2. A2 注入 bug 题集（18 题）
+
+- 构成：prog_counter / sync_fifo / uart 三模块各 6 题，L1/L2/L3
+  各 6 题。每题规格短文本 + 金 RTL + 自检 TB（checks/errors 契约
+  + watchdog），单点 find/replace 变异，变异 RTL 只在评测工作副本
+  生成。
+- 变异类型：off-by-one、标志未清、优先级、缺门控、缺复位、位宽
+  截断、握手、指针回绕、位序、状态输出、缺检查、提前 done 等。
+- 可见性：`questions/manifest.toml` 与 `questions/mutations.toml`
+  为评测侧专用，绝不打包、索引或给模型看；加载器拒绝规格/TB 泄漏
+  词与变异 id。`log_policy` 必填，L2/L3 强制 sanitized；
+  `patch_dir` 白名单校验。
+- 有效性门槛：金 RTL pass、变异 fail ×2、失败签名稳定，Icarus
+  18/18 有效；三模块金 RTL Verilator 冒烟 pass。
+- 结果（2026-12-16）：修复率 18/18，全部第 1 轮修复。天花板效应，
+  只证明链路通，不证明真实难度下成立。claim_check 误报 8/18
+  （后经 PR #20 过滤改善）。
+
+## 3. B2 生成题集（6 题）
+
+- 构成：counter / FIFO / UART 各 2 变体（prog_counter_v1/v2、
+  sync_fifo_v1/v2、uart_v1/v2），规格 Markdown + 机器头，只写
+  可观测行为与语义清单，泄漏检查通过。
+- 判定：金 TB 为判定 TB（`verdict_source=gold_tb`），生成 TB 只
+  观测；金 TB 先自检 6/6 pass、36/36 变异被杀，spec→TB 追踪
+  矩阵列未覆盖项。
+- 结果（2026-12-19）：正式门禁口径一次通过 0/6。counter/FIFO
+  4 题诊断金 TB 直跑 errors=0，全被 scan 注释/字符串误报拦截
+  （见第 8 节）；UART 2 题单步生成超长撞 600s 超时，复跑
+  uart_v1 金 TB errors=0、生成 TB 杀伤 6/6（单题非正式计分）。
+- B2 回归组：B3e 中同协议重跑 6 题，端到端 3/6、一次通过 1/6，
+  与旧协议 0/6 分列不合并。
+
+## 4. B3d 冻结题集（12 题三层）
+
+位置 `eval/b3/`，清单与变异 campaign 见 `eval/b3/manifest.toml`，
+协议见 `eval/b3/preregistration.md`。试点前冻结，试点只校准
+预算/超时，不改题。
+
+- L1 控制组：down_counter_v1、sync_fifo_af_v1（almost 阈值）、
+  uart_parity_v1（8E1）、pwm_counter_v1。
+- L2 协议/状态组：spi_master_v1、i2c_target_v1、
+  axil_reg_slave_v1、packet_fifo_v1（反压）。
+- L3 组合组：crc_packet_parser_v1、arbiter_fifo_v1、
+  pwm_capture_v1、async_fifo_v1（约束区与行为区分离，仿真通过
+  不冒充 CDC 正确）。
+- 每题：规格（只写可观测行为）+ 金 RTL + 金 TB + 6 个单点变异体
+  + 追踪矩阵（含未覆盖项）。killable set 冻结，每题分母 6，
+  共 72 个变异体；重分类无独立复核记录加载即拒。
+- 自检：12/12 金 RTL errors=0，72/72 变异被金 TB 杀死，金 RTL
+  `verilator --lint-only -Wall` 零警告，泄漏与追踪检查零问题。
+- 冻结摘要 `freeze_digest` 对题 ID/层级、规格+金 RTL+金 TB+
+  追踪矩阵内容、变异分类与内容取 SHA-256。B3e 用
+  `37e364ef…`；PR #32 判定契约修复后为 `e55f233f…`（仅金 TB
+  计数器命名对齐，规格/金 RTL/变异/分母未动）。摘要不一致即
+  题集已变更，旧结果不混算。
+- B3e 结果（2026-12-19/20）：主评测 12 题 × 2 次，端到端成功
+  3/24（12.5%），一次通过 0/24，成功全在 L1。首次门禁失败
+  21/24 为 TB/SVA 行数超限；20/24 撞 400k token 软上限停；
+  外层重规划触发 4/24、成功 0/4，消融未跑，不宣称增益。
+  L2/L3 正式 0/16 后查明为判定契约缺陷（第 8 节），最终 RTL
+  诊断判定 23/24 pass（L2/L3 15/16），正式口径不变。
+
+## 5. 外部基准库
+
+### 已接入抽样：RTLRepairBench
+
+- 459 例（374 语法 + 85 行为变异），仿真 + 形式等价双 oracle，
+  Apache-2.0。2026-12-16/17 行为变异分层抽样 20 题（固定种子
+  20261217），自实现 oracle，未跑其 harness。
+- 结果 20/20（18 题 1 轮、2 题 2 轮，补丁与金 RTL 逐字一致）。
+  两处协议放宽：给了规格文本、可见 TB 含期望轨迹，故不可与
+  基准原始成绩对比。天花板效应同自写集。
+
+### 已调研未接入
+
+| 基准 | 规模 | 定位 | 未接入原因/时机 |
+|---|---|---|---|
+| VeriBugBench | 45 项目 2,608 例 | 真实 bug 历史变异 | 更难题源候选，未排期 |
+| VerilogEval v2 | 156 题 | 规格→RTL pass@k | B4 候选；已饱和 >80% |
+| RTLLM v2 | 50 题 | 规格+金 TB+参考 RTL | B4 候选 |
+| ScaleBench | 200 题，平均 120 行 | 复杂设计，基线 20.5% | 测生成上限候选 |
+| Fail2Bench | 42 题 | 失败转基准，真实工具链判定 | 与签名/无进展思路相近 |
+| HWE-Bench | 240 题 | TraceWeave 对照基准 | 现场相关，未接入 |
+
+## 6. 判定方法
+
+- **金 TB 判定**：判定 TB 与产物 TB 分离，`verdict_source` 必填，
+  生成 TB 禁注册为判定；degraded 不计通过率。金 TB 先自检
+  （金 pass、变异全杀）才有判定资格。
+- **nonce 三方判定**（simrun）：harness wrapper 末段打 per-run
+  nonce marker，RTL 扫描禁 marker 字符串；marker / scoreboard
+  计数 / exit code 三方一致才 pass，否则 error。防伪造判定。
+- **变异杀伤**：生成 TB 质量门。先在金 RTL 上 0 errors 才计
+  杀伤，误报率单列；分母为冻结 killable 数，阈值 ≥5/6，
+  报三类计数与置信区间。等价变异排除须给理由。
+- **门禁链**（生成）：路径白名单 → 危险构造扫描 → 接口对齐
+  （Yosys port JSON）→ Verilator lint → Yosys 综合 → simrun
+  判定。每工具独立超时/输出上限/临时目录，工具错误与设计
+  失败分开记。lint 保持严格，不静默格式化，waiver 尝试硬拒。
+- **失败分类**：canonical enum 18 类（whitelist/scan/interface/
+  lint/synth/sim/tb_quality/tool/runtime/safety/spec 等），
+  主失败类 + `all_diagnostics` 审计，逐类 fixture。
+- **正式与诊断口径**：正式分数只认预注册协议全程结果；诊断
+  直跑（绕门禁、只重跑判定等）只作失败分类与分布证据，
+  不改判、不报成功率。报告必须声明口径。
+
+## 7. 评测协议纪律
+
+- **无网络口径**（2026-12-17 对齐）：本地 qwen 无网络搜索，
+  云端评测同样关闭——dsh 工具面禁用 web_search/web_fetch 并
+  探针验证，DashScope 不带联网参数，transcript 审计联网命中，
+  报告声明核实方法。早期两轮（自写 18、RTLRepairBench 20）
+  工具面含 web 工具但实际调用 0 次，报告已补口径声明，
+  艾伦决定不重跑。bash 工具面残余风险靠 transcript 审计声明。
+- **泄漏控制**：金 RTL/金 TB/变异体/manifest 不进模型可达
+  路径（含 dsh read 可达的副本外路径）；规格泄漏词机械检查；
+  每题独立副本/独立 task/独立工作目录。
+- **预注册**：题集、运行次数（每题固定 2 次、无选择性补跑）、
+  修复轮 5、外层重规划 1、同签名阈值 3、token 上限
+  400k/题/次、杀伤阈值、成本模型与最小可检测效应，跑前冻结
+  写 `preregistration.md`。改题即新版本另行预注册。
+- **双账本**：harness 总账（含 cache read 单列）与 pack 账
+  分开记；token 成本按输入/输出/缓存拆分，计费以账单为准，
+  不把总账直接乘单价。
+- **外部验收**：评测报告送 DeepSeek 独立只读验收协议与结论，
+  意见附报告，吸收范围由艾伦选定，不先行改结论。
+- **本地验证门槛**：提交前相关测试真跑 pass，仿真相关先
+  sim_doctor 确认 Verilator/Icarus/cocotb available，工具缺失
+  先装齐。CI 门禁 27 模块 + MCP smoke 真跑。
+
+## 8. 已知缺陷与教训
+
+1. **scan 误报**（B2，PR #25 修复）：扫描正则不剥注释/字符串，
+   「no bind」「reset release」等注释命中 denylist，4 题被误拦。
+   修复为扫描前剥离注释/字符串（保长保行号）+ 回归测试：
+   注释含禁用词不拦、真实构造仍拦。教训：门禁误伤会伪装成
+   模型失败，先查门禁层再谈生成质量。
+2. **判定契约缺陷**（B3e，PR #32 修复）：L2/L3 八题金 TB 计数器
+   名 `checks/errors` 与 wrapper 绑定 `simrun_checks/
+   simrun_errors` 不一致，31/31 次 sim fail 为 compile_error，
+   这 8 题从未拿到功能判定；B3d 自检直跑金 TB 不经 wrapper
+   未抓到。修复：金 TB 改名、validate 加契约检查、selfcheck
+   走正式判定路径。教训：自检必须走与正式判定相同的路径，
+   不能绕过判定层单独验。
+3. **compile_error 混入 sim:behavior**：失败分类把编译错误与
+   功能失配混记，掩盖接线缺陷。报告失败结构时先抽查原始日志
+   的 compile_error 与门禁拦截，再谈模型能力。
+4. **预算软上限与计量口径**：400k 上限在轮次边界检查，实际
+   消耗冲到 813k；harness 账 91.4% 为 cache read。预算结论
+   须声明计量口径，步级硬判死与 cache 分账待修。
+5. **单步超长**（B2 UART）：单步输出 88,855 token 撞 600s
+   超时，外观与挂死无异。步级 output/墙钟预算 + 心跳区分
+   慢与死（B3c 落地）。
+6. **天花板效应**：自写 18、RTLRepairBench 20、B2 行为层均
+   满分或近满分，区分度靠加难（B3 三层）与过程指标
+   （轮次、token、失败分类），不靠修复率单指标。
+
+## 9. 未测与边界
+
+- 现场真实项目验证未跑：VCS 后端、TraceWeave 接缝、license
+  broker 只有设计附录，阈值校准等两周计账数据。
+- 生成 TB 杀伤/tb_quality 在 B3e L2/L3 未测得（判定缺陷期）；
+  波形抽查证据层未执行，原始波形不进模型。
+- 外层重规划增益未测（compute-matched 消融未跑）；
+  async_fifo 约束区合规未审。
+- 云端 DashScope qwen 与现场 vLLM qwen 量化/采样/思考默认
+  可能不同，云端数字不结转现场验收。
