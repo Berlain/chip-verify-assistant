@@ -34,7 +34,15 @@
 # locate_rounds = 10           # round limit, locate tier
 # lookup_rounds = 0            # 0 = no round limit (default)
 # no_progress_rounds = 3       # same failure signature, consecutive
-# total_tokens = 2000000       # harness total-token ledger (M1)
+# total_tokens = 2000000       # harness token ledger (M1)
+# token_basis = "total"        # "total" (legacy: incl. cache read) or
+#                              # "non_cache": exclude cache-read tokens
+#                              # when the harness writes the split ledger
+#                              # (input/output/cache read/write). Cache
+#                              # read was 91-94% of the B3e/L2L3 ledger;
+#                              # it is always reported separately, and
+#                              # billing follows the provider bill, not
+#                              # this ledger. Default stays "total".
 # sim_consecutive_timeouts = 3
 # sim_runs_per_round = 8       # single-round caps (H5); regress.toml
 # sim_seconds_total = 1800     # [limits] overrides these two when set

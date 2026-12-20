@@ -36,7 +36,8 @@ _KNOWN_FIELDS = ("default_tier", "max_tier")
 # disables that dimension). Names match StopLimits fields.
 _STOP_FIELDS = (
     "enabled", "lookup_rounds", "locate_rounds", "debug_rounds",
-    "no_progress_rounds", "total_tokens", "sim_consecutive_timeouts",
+    "no_progress_rounds", "total_tokens", "token_basis",
+    "sim_consecutive_timeouts",
     "sim_runs_per_round", "sim_seconds_total", "tool_calls_per_round",
 )
 
@@ -177,6 +178,13 @@ def _stop_limits_from_table(stop: dict, path: Path | None) -> StopLimits:
             if not isinstance(value, bool):
                 raise BudgetConfigError(
                     f"{where}: expected true/false, got {value!r}")
+            kwargs[field_name] = value
+            continue
+        if field_name == "token_basis":
+            if value not in ("total", "non_cache"):
+                raise BudgetConfigError(
+                    f"{where}: expected 'total' or 'non_cache', "
+                    f"got {value!r}")
             kwargs[field_name] = value
             continue
         if isinstance(value, bool) or not isinstance(value, (int, float)):
@@ -320,7 +328,8 @@ def check_budget_config(
     lines.append(
         "OK    stop enforcement "
         + ("enabled (debug 20 / locate 10 rounds, same-signature "
-           f"{stop.no_progress_rounds}, total tokens {stop.total_tokens}; "
+           f"{stop.no_progress_rounds}, total tokens {stop.total_tokens} "
+           f"({stop.token_basis} basis); "
            "thresholds in configs/budget.toml [stop])"
            if stop.enabled else
            "disabled (observe-only accounting; VERIF_STOP_ENABLED=on "
