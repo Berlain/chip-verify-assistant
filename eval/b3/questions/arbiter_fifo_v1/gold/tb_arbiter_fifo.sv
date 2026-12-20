@@ -9,7 +9,7 @@ module tb_arbiter_fifo;
     wire out_valid, out_src, full, empty;
     wire [7:0] out_data;
     wire [3:0] count;
-    integer checks = 0, errors = 0, i;
+    integer simrun_checks = 0, simrun_errors = 0, i;
 
     arbiter_fifo dut (
         .clk(clk), .rst_n(rst_n), .req_i(req),
@@ -22,7 +22,7 @@ module tb_arbiter_fifo;
 
     initial begin
         #500000;
-        $display("TIMEOUT checks=%0d errors=%0d", checks, errors + 1);
+        $display("TIMEOUT checks=%0d errors=%0d", simrun_checks, simrun_errors + 1);
         $finish;
     end
 
@@ -30,9 +30,9 @@ module tb_arbiter_fifo;
         input cond;
         input [8*80-1:0] label;
         begin
-            checks = checks + 1;
+            simrun_checks = simrun_checks + 1;
             if (cond !== 1'b1) begin
-                errors = errors + 1;
+                simrun_errors = simrun_errors + 1;
                 $display("FAIL: %0s (t=%0t)", label, $time);
             end
         end
@@ -191,7 +191,7 @@ module tb_arbiter_fifo;
         pop_cycle(8'hF0, 1'b0, "entry after async reset");
         chk(count === 4'd0 && empty === 1'b1, "empty at end");
 
-        $display("checks=%0d errors=%0d", checks, errors);
+        $display("checks=%0d errors=%0d", simrun_checks, simrun_errors);
         $finish;
     end
 endmodule

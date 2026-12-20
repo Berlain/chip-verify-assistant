@@ -21,18 +21,18 @@ module tb_spi_master;
 
     always #5 clk = ~clk;
 
-    integer checks = 0;
-    integer errors = 0;
+    integer simrun_checks = 0;
+    integer simrun_errors = 0;
 
     task check;
         input cond;
         input [8*64-1:0] label;
         begin
-            checks = checks + 1;
+            simrun_checks = simrun_checks + 1;
             if (cond === 1'b1) begin
                 $display("ok: %0s", label);
             end else begin
-                errors = errors + 1;
+                simrun_errors = simrun_errors + 1;
                 $display("FAIL: %0s (busy=%b done=%b cs_n=%b sck=%b mosi=%b rx=%h)",
                          label, busy_o, done_o, cs_n_o, sck_o, mosi_o, rx_data_o);
             end
@@ -169,8 +169,8 @@ module tb_spi_master;
     initial begin
         #500000;
         $display("FAIL: watchdog timeout");
-        errors = errors + 1;
-        $display("checks=%0d errors=%0d", checks, errors);
+        simrun_errors = simrun_errors + 1;
+        $display("checks=%0d errors=%0d", simrun_checks, simrun_errors);
         $finish;
     end
 
@@ -219,7 +219,7 @@ module tb_spi_master;
         cycle;
         run_transfer(8'hC9, 8'h36, 4'd1, 1'b0, "transfer after async reset");
 
-        $display("checks=%0d errors=%0d", checks, errors);
+        $display("checks=%0d errors=%0d", simrun_checks, simrun_errors);
         $finish;
     end
 endmodule

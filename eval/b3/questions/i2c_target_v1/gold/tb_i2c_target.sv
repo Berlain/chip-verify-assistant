@@ -17,8 +17,8 @@ module tb_i2c_target;
 
     always #5 clk = ~clk;
 
-    integer checks = 0;
-    integer errors = 0;
+    integer simrun_checks = 0;
+    integer simrun_errors = 0;
     integer sda_o_bad = 0;
 
     always @(sda_o) if (sda_o !== 1'b0) sda_o_bad = sda_o_bad + 1;
@@ -27,11 +27,11 @@ module tb_i2c_target;
         input cond;
         input [8*64-1:0] label;
         begin
-            checks = checks + 1;
+            simrun_checks = simrun_checks + 1;
             if (cond === 1'b1) begin
                 $display("ok: %0s", label);
             end else begin
-                errors = errors + 1;
+                simrun_errors = simrun_errors + 1;
                 $display("FAIL: %0s (scl=%b sda=%b oe=%b)", label, scl_i, sda_bus, sda_oe);
             end
         end
@@ -137,8 +137,8 @@ module tb_i2c_target;
     initial begin
         #2000000;
         $display("FAIL: watchdog timeout");
-        errors = errors + 1;
-        $display("checks=%0d errors=%0d", checks, errors);
+        simrun_errors = simrun_errors + 1;
+        $display("checks=%0d errors=%0d", simrun_checks, simrun_errors);
         $finish;
     end
 
@@ -273,7 +273,7 @@ module tb_i2c_target;
         check(sda_o_bad == 0, "sda_o always zero");
         check(sda_oe === 1'b0, "sda released at end");
 
-        $display("checks=%0d errors=%0d", checks, errors);
+        $display("checks=%0d errors=%0d", simrun_checks, simrun_errors);
         $finish;
     end
 endmodule

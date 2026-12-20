@@ -11,7 +11,7 @@ module tb_async_fifo;
     reg [7:0] wr_data = 0;
     wire wr_full, rd_empty;
     wire [7:0] rd_data;
-    integer checks = 0, errors = 0, i, lag;
+    integer simrun_checks = 0, simrun_errors = 0, i, lag;
 
     async_fifo dut (
         .wr_clk(wr_clk), .wr_rst_n(wr_rst_n),
@@ -24,7 +24,7 @@ module tb_async_fifo;
 
     initial begin
         #1000000;
-        $display("TIMEOUT checks=%0d errors=%0d", checks, errors + 1);
+        $display("TIMEOUT checks=%0d errors=%0d", simrun_checks, simrun_errors + 1);
         $finish;
     end
 
@@ -32,9 +32,9 @@ module tb_async_fifo;
         input cond;
         input [8*80-1:0] label;
         begin
-            checks = checks + 1;
+            simrun_checks = simrun_checks + 1;
             if (cond !== 1'b1) begin
-                errors = errors + 1;
+                simrun_errors = simrun_errors + 1;
                 $display("FAIL: %0s (t=%0t)", label, $time);
             end
         end
@@ -143,7 +143,7 @@ module tb_async_fifo;
                             @(negedge wr_clk); w = w + 1;
                         end
                         if (wr_full === 1'b1) begin
-                            aborted = 1;  // DUT wedged; fail via reader checks
+                            aborted = 1;  // DUT wedged; fail via reader simrun_checks
                         end else begin
                             wr_en = 1; wr_data = 8'h80 + k[7:0];
                             @(posedge wr_clk); #1;
@@ -192,7 +192,7 @@ module tb_async_fifo;
         rd_cycle_chk(8'h99, "usable after async reset");
         chk(rd_empty === 1'b1, "empty at end");
 
-        $display("checks=%0d errors=%0d", checks, errors);
+        $display("checks=%0d errors=%0d", simrun_checks, simrun_errors);
         $finish;
     end
 endmodule

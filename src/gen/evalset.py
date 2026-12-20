@@ -256,11 +256,36 @@ def traceability_check(root: Path, q: Question) -> list[str]:
     return problems
 
 
+def verdict_contract_check(root: Path, q: Question) -> list[str]:
+    """Gold TB must expose the simrun verdict counters (H1 contract).
+
+    The formal verdict path compiles the gold TB under the simrun
+    wrapper, which reads ``tb.simrun_checks`` / ``tb.simrun_errors``
+    hierarchically. A TB declaring bare ``checks``/``errors`` passes
+    a direct iverilog self-check yet compile-errors under the
+    wrapper, so no functional verdict is ever produced (B3e L2/L3:
+    31/31 sim fails were this naming drift). Static check here;
+    selfcheck additionally compiles through the real wrapper.
+    """
+    text = (root / q.gold_tb).read_text(encoding="utf-8")
+    # Strip comments and string literals: mentions do not declare.
+    text = re.sub(r'"(?:[^"\\]|\\.)*"', '""', text)
+    text = re.sub(r"//[^\n]*|/\*.*?\*/", " ", text, flags=re.S)
+    problems = []
+    for name in ("simrun_checks", "simrun_errors"):
+        if not re.search(rf"\b(?:integer|int)\b[^;]*\b{name}\b", text):
+            problems.append(
+                f"{q.id}: gold TB does not declare {name} "
+                f"(simrun wrapper verdict contract)")
+    return problems
+
+
 def validate_evalset(es: EvalSet) -> list[str]:
     problems: list[str] = []
     for q in es.questions:
         problems += leakage_check(es.root, q)
         problems += traceability_check(es.root, q)
+        problems += verdict_contract_check(es.root, q)
     return problems
 
 
@@ -288,12 +313,65 @@ def _run_tb(rtl: Path, tb: Path, timeout_s: float = 120.0) -> tuple[int, int]:
     return int(m.group(1)), int(m.group(2))
 
 
+def _run_wrapper_verdict(rtl: Path, tb: Path,
+                         timeout_s: float = 120.0) -> tuple[int, int]:
+    """Compile+run gold RTL/TB through the formal simrun wrapper.
+
+    This is the verdict path B3e actually used: wrapper instantiates
+    the TB and reads tb.simrun_checks/simrun_errors in ``final``.
+    Returns (checks, errors) from scoreboard.json; raises
+    EvalSetError on compile failure or missing PASS marker.
+    """
+    # Lazy import, same pattern as pipeline.py: simrun lives beside
+    # gen under src/ and pulls ingest; avoid import-time coupling.
+    try:
+        from simrun.runner import _wrapper_sv
+    except ImportError:
+        import sys
+        sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+        from simrun.runner import _wrapper_sv
+
+    tb_text = tb.read_text(encoding="utf-8")
+    m = re.search(r"\bmodule\s+([A-Za-z_][A-Za-z0-9_]*)", tb_text)
+    if not m:
+        raise EvalSetError(f"wrapper verdict: no module in {tb.name}")
+    nonce = "evalset-selfcheck"
+    with tempfile.TemporaryDirectory() as td:
+        td_path = Path(td)
+        (td_path / "simrun_wrapper.sv").write_text(
+            _wrapper_sv(m.group(1), tb.stem, nonce), encoding="utf-8")
+        out = td_path / "sim.vvp"
+        comp = subprocess.run(
+            ["iverilog", "-g2012", "-s", "simrun_wrapper", "-o", str(out),
+             str(rtl), str(tb), str(td_path / "simrun_wrapper.sv")],
+            capture_output=True, text=True, timeout=timeout_s)
+        if comp.returncode != 0:
+            raise EvalSetError(
+                f"wrapper verdict compile failed {rtl.name}+{tb.name}: "
+                f"{comp.stderr.strip()[:400]}")
+        run = subprocess.run(["vvp", str(out)], cwd=td,
+                             capture_output=True, text=True,
+                             timeout=timeout_s)
+        if f"[SIMRUN] PASS nonce={nonce}" not in run.stdout:
+            raise EvalSetError(
+                f"wrapper verdict not PASS {rtl.name}+{tb.name}: "
+                f"{run.stdout.strip()[-200:]}")
+        scoreboard = td_path / "scoreboard.json"
+        if not scoreboard.is_file():
+            raise EvalSetError(
+                f"wrapper verdict: no scoreboard.json for {tb.name}")
+        import json
+        data = json.loads(scoreboard.read_text(encoding="utf-8"))
+    return int(data["checks"]), int(data["errors"])
+
+
 def selfcheck(es: EvalSet) -> dict[str, Any]:
     """Gold pass + killable-mutant kill verification (eval-side only).
 
     Requires iverilog/vvp on PATH.
     Returns per-question records; raises EvalSetError on any violation
-    of the frozen contract (gold errors>0, killable mutant survives).
+    of the frozen contract (gold errors>0, killable mutant survives,
+    gold TB not compilable under the simrun wrapper verdict path).
     """
     if not shutil.which("iverilog") or not shutil.which("vvp"):
         raise EvalSetError("selfcheck: iverilog/vvp not on PATH")
@@ -303,6 +381,13 @@ def selfcheck(es: EvalSet) -> dict[str, Any]:
         if errors != 0:
             raise EvalSetError(
                 f"selfcheck: {q.id} gold errors={errors} (checks={checks})")
+        wchecks, werrors = _run_wrapper_verdict(
+            es.root / q.gold_rtl, es.root / q.gold_tb)
+        if werrors != 0 or wchecks != checks:
+            raise EvalSetError(
+                f"selfcheck: {q.id} wrapper verdict checks={wchecks} "
+                f"errors={werrors} != direct checks={checks} "
+                f"errors={errors}")
         mutant_errors: dict[str, int] = {}
         for m in q.mutants:
             _, merr = _run_tb(es.root / m.path, es.root / q.gold_tb)
