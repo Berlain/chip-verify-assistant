@@ -13,6 +13,8 @@ from .pipeline import (
     parse_spec_text,
 )
 
+from .loop import classify_tb_quality, remap_historical_tb_quality
+
 from .strategy import (
     evaluate_gen_stop,
     select_evidence,
@@ -27,5 +29,3 @@ __all__ = ["classify_tb_quality",
            "normalize_artifacts", "load_spec", "parse_spec_text",
            "evaluate_gen_stop", "select_evidence",
            "validate_outer_replan", "validate_strategy_sketch"]
-
-from .loop import classify_tb_quality, remap_historical_tb_quality
