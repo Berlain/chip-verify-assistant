@@ -123,9 +123,30 @@
   （Yosys port JSON）→ Verilator lint → Yosys 综合 → simrun
   判定。每工具独立超时/输出上限/临时目录，工具错误与设计
   失败分开记。lint 保持严格，不静默格式化，waiver 尝试硬拒。
-- **失败分类**：canonical enum 18 类（whitelist/scan/interface/
+- **失败分类**：canonical enum（whitelist/scan/interface/
   lint/synth/sim/tb_quality/tool/runtime/safety/spec 等），
   主失败类 + `all_diagnostics` 审计，逐类 fixture。
+- **tb_quality 标签拆分**（2026-12-21，校准冒烟后）：旧聚合
+  标签 `tb_quality:weak` 拆为三类，判定优先级为测量有效性
+  先行——`tb_quality:compile_error`（生成 TB 对金 RTL/变异体
+  编译错误，杀伤未测得）、`tb_quality:gold_false_positive`
+  （TB 能编译但金基线 fail，杀伤数字无意义，即使 6/6）、
+  `tb_quality:weak_kill`（金基线干净、杀伤 <5/6）。TB 未进入
+  杀伤测量（如门禁先停）不打质量标签。历史映射：旧记录的
+  `tb_quality:weak` 若带 kill 测量，可用
+  `remap_historical_tb_quality` 诊断性重标（正式分数与归档
+  原标签不变）；无 kill 测量的旧聚合标签不可事后拆分，
+  保持原样，不猜子类。校准冒烟四题即此三类实例：
+  spi_master/packet_fifo 为 compile_error，i2c_target 为
+  gold_false_positive（杀伤 6/6 但基线 fail）。
+- **interface 确定性修复**（2026-12-21）：接口阶段先走证据包
+  驱动的确定性修复，不靠模型重采样——elaboration 语法错误
+  产结构化证据（file:line:message，如 crc_packet_parser 的
+  `int'(MAX_PAYLOAD)` 被 Yosys -sv 拒绝），确定性去除 int
+  cast；interface diff 恰一缺一多且方向/位宽一致时确定性
+  改名。修复必须经正式接口路径复验（重新 elaboration 且
+  端口与规格表全等）才写回并归档 diff，不计修复轮；
+  方向/位宽等语义不匹配不自动修，带证据包进模型修复。
 - **计数口径**（2026-12-20 吸收 L2/L3 重跑验收高项后定义）：
   一次通过（first_pass）= 第 0 轮（任何修复前）全链门禁 pass
   且杀伤 ≥5/6 且金基线干净；首轮门禁 pass = 只看第 0 轮

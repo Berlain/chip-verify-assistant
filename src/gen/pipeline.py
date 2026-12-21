@@ -25,7 +25,7 @@ import tempfile
 import time
 from dataclasses import dataclass, field
 from pathlib import Path
-from typing import Any
+from typing import Any, Mapping
 
 try:
     import tomllib
@@ -478,11 +478,107 @@ def _tool_env() -> dict[str, str]:
             "LC_ALL": "C"}
 
 
-def _interface_stage(root: Path, spec: Spec, timeout_s: float) -> Stage:
-    """Elaborate with Yosys and compare port JSON to the spec table."""
-    rtl = artifact_paths(root, spec)["rtl"]
-    if shutil.which("yosys") is None:
-        return Stage("interface", "error", "yosys not available")
+def _elaboration_evidence(out: str, rtl: Path) -> dict[str, Any]:
+    """Structured interface-elaboration evidence (file:line:message).
+
+    The crc_packet_parser smoke case: Yosys rejected int'(MAX_PAYLOAD)
+    with a syntax error, the stage recorded only a truncated detail
+    string (with a local absolute path) and no diff, so the repair
+    round had nothing deterministic to act on and repeated the same
+    signature. Evidence must name the construct, not just fail.
+    """
+    m = re.search(r"([^\s:]+\.(?:sv|v)):(\d+):\s*ERROR:\s*(.+)", out)
+    return {"type": "interface_elaboration",
+            "file": Path(m.group(1)).name if m else rtl.name,
+            "line": int(m.group(2)) if m else None,
+            "message": (m.group(3).strip()[:300] if m
+                        else out.strip()[-300:]),
+            "tool": "yosys read_verilog -sv"}
+
+
+def _strip_int_casts(text: str) -> tuple[str, list[str]]:
+    """Remove int'(...) / integer'(...) casts Yosys -sv rejects.
+
+    Deterministic and semantics-preserving for the observed shape
+    (loop bound / comparison operand): the cast only widens to a
+    signed 32-bit integer, dropping it keeps the operand value.
+    Balanced-paren scan so nested expressions survive.
+    """
+    actions: list[str] = []
+    out: list[str] = []
+    i = 0
+    pat = re.compile(r"\b(?:int|integer)'\s*\(")
+    while True:
+        m = pat.search(text, i)
+        if not m:
+            out.append(text[i:])
+            break
+        depth = 0
+        j = m.end() - 1
+        while j < len(text):
+            if text[j] == "(":
+                depth += 1
+            elif text[j] == ")":
+                depth -= 1
+                if depth == 0:
+                    break
+            j += 1
+        if j >= len(text):
+            out.append(text[i:])
+            break
+        out.append(text[i:m.start()])
+        out.append("(" + text[m.end():j] + ")")
+        actions.append(f"removed int cast at char {m.start()}")
+        i = j + 1
+    return "".join(out), actions
+
+
+def deterministic_interface_repair(
+        text: str, evidence: Mapping[str, Any]) -> dict[str, Any]:
+    """Evidence-driven deterministic interface repair (no model).
+
+    Only repairs whose correctness is checkable by re-elaboration
+    against the spec interface table are applied:
+    - interface_elaboration syntax errors: strip int'(...) casts
+      the elaborator rejects;
+    - interface_diff with exactly one missing and one extra port
+      of identical direction/width: rename the extra port (whole
+      word, so internal uses stay consistent).
+    Direction/width mismatches and ambiguous diffs are semantic:
+    no action, they stay model-repair territory. The caller must
+    re-elaborate and only keep the repair if ports then match the
+    spec table; a repair that does not verify is discarded.
+    Never counts as a repair round.
+    """
+    actions: list[str] = []
+    repaired = text
+    etype = evidence.get("type")
+    if etype == "interface_elaboration":
+        repaired, actions = _strip_int_casts(repaired)
+    elif etype == "interface_diff":
+        diff = evidence.get("diff") or []
+        missing = [d for d in diff if d.get("kind") == "missing_port"]
+        extra = [d for d in diff if d.get("kind") == "extra_port"]
+        if len(missing) == 1 and len(extra) == 1:
+            want, got = missing[0], extra[0]
+            exp, act = want.get("expected") or {}, got.get("actual") or {}
+            if (exp.get("dir") == act.get("dir")
+                    and exp.get("width") == act.get("width")):
+                repaired, n = re.subn(
+                    rf"\b{re.escape(str(got['port']))}\b",
+                    str(want["port"]), repaired)
+                if n:
+                    actions.append(
+                        f"renamed port {got['port']} -> {want['port']} "
+                        f"({n} occurrences)")
+    return {"text": repaired, "actions": actions,
+            "changed": repaired != text,
+            "counts_repair_round": False}
+
+
+def _elaborate_ports(rtl: Path, spec: Spec,
+                     timeout_s: float) -> tuple[dict | None, str]:
+    """Yosys elaboration -> actual port table, or (None, output)."""
     with tempfile.TemporaryDirectory(prefix="gen-iface-") as tmp:
         script = (f"read_verilog -sv {rtl}; "
                   f"hierarchy -check -top {spec.module}; proc; "
@@ -491,16 +587,17 @@ def _interface_stage(root: Path, spec: Spec, timeout_s: float) -> Stage:
                               cwd=Path(tmp), timeout_s=timeout_s,
                               env=_tool_env())
         if code != 0:
-            return Stage("interface", "fail",
-                         f"elaboration failed: {out[-500:]}")
+            return None, out
         data = json.loads(Path(tmp, "ports.json").read_text())
     module = (data.get("modules") or {}).get(spec.module)
     if module is None:
-        return Stage("interface", "fail",
-                     f"module {spec.module} not found after elaboration")
-    actual = {name: (p.get("direction"), len(p.get("bits") or []))
-              for name, p in (module.get("ports") or {}).items()}
-    problems = []
+        return None, f"module {spec.module} not found after elaboration"
+    return ({name: (p.get("direction"), len(p.get("bits") or []))
+             for name, p in (module.get("ports") or {}).items()}, "")
+
+
+def _port_diff(spec: Spec, actual: dict) -> tuple[list[str], list[dict]]:
+    problems: list[str] = []
     diff: list[dict[str, Any]] = []
     for port in spec.interface:
         name = port["name"]
@@ -531,10 +628,87 @@ def _interface_stage(root: Path, spec: Spec, timeout_s: float) -> Stage:
                      "actual": {"dir": actual[n][0],
                                 "width": actual[n][1]}}
                     for n in sorted(extra))
+    return problems, diff
+
+
+def _try_deterministic_repair(root: Path, spec: Spec, rtl: Path,
+                              evidence: dict[str, Any],
+                              timeout_s: float) -> Stage | None:
+    """Apply + verify a deterministic repair; write back only on pass.
+
+    Verification is the formal interface path itself: re-elaborate
+    the repaired text and require an exact spec-table match. Diff
+    is archived under data/gen/ like normalize; never a repair
+    round, never a model call.
+    """
+    before = rtl.read_text(encoding="utf-8", errors="replace")
+    fix = deterministic_interface_repair(before, evidence)
+    if not fix["changed"]:
+        return None
+    with tempfile.TemporaryDirectory(prefix="gen-iface-fix-") as tmp:
+        candidate = Path(tmp) / rtl.name
+        candidate.write_text(fix["text"], encoding="utf-8")
+        actual, _out = _elaborate_ports(candidate, spec, timeout_s)
+    if actual is None:
+        return None
+    problems, _diff = _port_diff(spec, actual)
     if problems:
+        return None
+    rtl.write_text(fix["text"], encoding="utf-8")
+    diff_text = "".join(difflib.unified_diff(
+        before.splitlines(keepends=True),
+        fix["text"].splitlines(keepends=True),
+        fromfile="rtl/before", tofile="rtl/after"))
+    out_dir = root / "data" / "gen"
+    out_dir.mkdir(parents=True, exist_ok=True)
+    (out_dir / f"{spec.spec_id}.interface-repair.json").write_text(
+        json.dumps({"spec_id": spec.spec_id,
+                    "counts_repair_round": False,
+                    "evidence": evidence, "actions": fix["actions"],
+                    "diff": diff_text[:4000]},
+                   ensure_ascii=False, indent=2), encoding="utf-8")
+    return Stage("interface", "pass",
+                 "ports match spec interface table after "
+                 "deterministic repair: " + "; ".join(fix["actions"]),
+                 {"ports": {k: {"dir": v[0], "width": v[1]}
+                            for k, v in sorted(actual.items())},
+                  "deterministic_repair": {
+                      "actions": fix["actions"],
+                      "counts_repair_round": False,
+                      "evidence": evidence}})
+
+
+def _interface_stage(root: Path, spec: Spec, timeout_s: float) -> Stage:
+    """Elaborate with Yosys and compare port JSON to the spec table.
+
+    Elaboration syntax errors and unambiguous port diffs first go
+    through deterministic repair (verified by re-elaboration);
+    only unverifiable/semantic mismatches fail to model repair,
+    carrying structured evidence either way.
+    """
+    rtl = artifact_paths(root, spec)["rtl"]
+    if shutil.which("yosys") is None:
+        return Stage("interface", "error", "yosys not available")
+    actual, out = _elaborate_ports(rtl, spec, timeout_s)
+    if actual is None:
+        evidence = _elaboration_evidence(out, rtl)
+        fixed = _try_deterministic_repair(root, spec, rtl, evidence,
+                                          timeout_s)
+        if fixed is not None:
+            return fixed
+        return Stage("interface", "fail",
+                     f"elaboration failed: {evidence['file']}:"
+                     f"{evidence['line']}: {evidence['message']}",
+                     {"evidence": evidence})
+    problems, diff = _port_diff(spec, actual)
+    if problems:
+        evidence = {"type": "interface_diff", "diff": diff}
+        fixed = _try_deterministic_repair(root, spec, rtl, evidence,
+                                          timeout_s)
+        if fixed is not None:
+            return fixed
         return Stage("interface", "fail", "; ".join(problems),
-                     {"evidence": {"type": "interface_diff",
-                                   "diff": diff}})
+                     {"evidence": evidence})
     return Stage("interface", "pass", "ports match spec interface table",
                  {"ports": {k: {"dir": v[0], "width": v[1]}
                             for k, v in sorted(actual.items())}})

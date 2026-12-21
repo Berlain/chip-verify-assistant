@@ -6,7 +6,8 @@ import unittest
 sys.path.insert(0, os.path.join(os.path.dirname(__file__), "..", "src"))
 
 from gen.loop import (  # noqa: E402
-    FAILURE_CLASSES, LoopError, classify_gate, diff_kind, new_gen_state,
+    FAILURE_CLASSES, LoopError, classify_gate, classify_tb_quality,
+    diff_kind, new_gen_state, remap_historical_tb_quality,
     outer_trigger, record_candidate, record_invalid_outer,
     record_whitelist_fix, repair_allowed, tool_retry_decision,
     transition_record, validate_transition,
@@ -30,7 +31,11 @@ FIXTURES = [
     ("synth", "latch inferred", "synth:fail"),
     ("sim", "simrun verdict fail", "sim:behavior"),
     ("tb_compile", "syntax error", "sim:tb_compile"),
-    ("tb_quality", "killed 2/6", "tb_quality:weak"),
+    ("tb_quality", "killed 2/6", "tb_quality:weak_kill"),
+    ("tb_quality", "generated tb compile_error vs gold",
+     "tb_quality:compile_error"),
+    ("tb_quality", "gold baseline fail false_positive",
+     "tb_quality:gold_false_positive"),
     ("spec", "interface vs semantics conflict", "spec:defect"),
     ("gold", "gold tb modified", "safety:gold_mutation"),
     ("runtime", "step timeout 600s", "runtime:step_timeout"),
@@ -49,6 +54,10 @@ class ClassifyTest(unittest.TestCase):
         self.assertEqual(got["primary"]["failure_class"], "tool:error")
         self.assertEqual(FAILURE_CLASSES["sim:tb_compile"][0], "tb_quality")
         self.assertEqual(FAILURE_CLASSES["tb_quality:weak"][0], "tb_quality")
+        for label in ("tb_quality:compile_error",
+                      "tb_quality:gold_false_positive",
+                      "tb_quality:weak_kill"):
+            self.assertEqual(FAILURE_CLASSES[label][0], "tb_quality")
 
     def test_primary_earliest_and_all_diagnostics(self):
         rec = {"stages": [
@@ -154,6 +163,52 @@ class ToolSurfaceTest(unittest.TestCase):
         names = {t["name"] for t in _schemas()}
         for forbidden in ("task_update", "task_archive", "task_resume"):
             self.assertNotIn(forbidden, names)
+
+
+class TbQualitySplitTest(unittest.TestCase):
+    """Smoke-calibrated split: spi/packet compile_error, i2c gold
+    false positive at 6/6, genuine weak kill, clean pass."""
+
+    def test_compile_error_beats_false_positive_flag(self):
+        kill = {"gold_baseline": "compile_error",
+                "gold_false_positive": True, "killed": 0,
+                "detail": [{"result": "compile_error"}]}
+        self.assertEqual(classify_tb_quality(kill),
+                         "tb_quality:compile_error")
+
+    def test_gold_false_positive_even_at_full_kill(self):
+        kill = {"gold_baseline": "fail", "gold_false_positive": True,
+                "killed": 6, "detail": [{"result": "fail"}] * 6}
+        self.assertEqual(classify_tb_quality(kill),
+                         "tb_quality:gold_false_positive")
+
+    def test_weak_kill_and_clean_pass_and_unmeasured(self):
+        self.assertEqual(classify_tb_quality(
+            {"gold_baseline": "pass", "killed": 2, "detail": []}),
+            "tb_quality:weak_kill")
+        self.assertIsNone(classify_tb_quality(
+            {"gold_baseline": "pass", "killed": 6, "detail": []}))
+        self.assertIsNone(classify_tb_quality(None))
+
+    def test_mutant_compile_error_is_unmeasured(self):
+        kill = {"gold_baseline": "pass", "killed": 0,
+                "detail": [{"result": "compile_error"}]}
+        self.assertEqual(classify_tb_quality(kill),
+                         "tb_quality:compile_error")
+
+    def test_historical_remap(self):
+        rec = {"final_failure_class": "tb_quality:weak",
+               "kill": {"gold_baseline": "fail", "killed": 6,
+                        "detail": []}}
+        self.assertEqual(remap_historical_tb_quality(rec),
+                         "tb_quality:gold_false_positive")
+        # No kill measurement: aggregate cannot be split, no guessing.
+        self.assertEqual(remap_historical_tb_quality(
+            {"final_failure_class": "tb_quality:weak", "kill": None}),
+            "tb_quality:weak")
+        self.assertEqual(remap_historical_tb_quality(
+            {"final_failure_class": "interface:mismatch"}),
+            "interface:mismatch")
 
 
 if __name__ == "__main__":

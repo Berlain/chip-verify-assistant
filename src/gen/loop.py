@@ -74,6 +74,16 @@ FAILURE_CLASSES: dict[str, dict[str, Any]] = {
     "synth:fail": ("synth", "inner", ("gen/*/rtl/*.sv",), False),
     "sim:behavior": ("behavior", "inner", ("gen/*/rtl/*.sv",), False),
     "sim:tb_compile": ("tb_quality", "tb_repair", ("gen/*/tb/*.sv", "gen/*/assert/*.sv"), False),
+    # tb_quality split (2026-12-21): compile_error = generated TB does
+    # not compile against gold/mutants (kill unmeasured);
+    # gold_false_positive = TB compiles but fails the gold baseline
+    # (kill numbers meaningless); weak_kill = baseline clean, kill
+    # below threshold. "tb_quality:weak" is the legacy aggregate label
+    # kept only so historical records remain readable; new records
+    # must use one of the three split labels.
+    "tb_quality:compile_error": ("tb_quality", "tb_repair", ("gen/*/tb/*.sv", "gen/*/assert/*.sv"), False),
+    "tb_quality:gold_false_positive": ("tb_quality", "tb_repair", ("gen/*/tb/*.sv", "gen/*/assert/*.sv"), False),
+    "tb_quality:weak_kill": ("tb_quality", "tb_repair", ("gen/*/tb/*.sv", "gen/*/assert/*.sv"), False),
     "tb_quality:weak": ("tb_quality", "tb_repair", ("gen/*/tb/*.sv", "gen/*/assert/*.sv"), False),
     "tool:error": ("tool", "retry_or_stop", (), False),
     "runtime:step_timeout": ("runtime", "runtime", (), False),
@@ -94,6 +104,67 @@ TOOL_RETRY = {"max_retries": 2, "backoff_s": (5, 20),
               "retryable": ("timeout", "crash", "temporarily"),
               "non_retryable": ("not available", "tool_missing",
                                 "not found", "unavailable")}
+
+TB_QUALITY_LABELS = ("tb_quality:compile_error",
+                     "tb_quality:gold_false_positive",
+                     "tb_quality:weak_kill")
+LEGACY_TB_QUALITY_LABEL = "tb_quality:weak"
+# Kill threshold: >=5 of 6 killable mutants (frozen evalset rule).
+TB_KILL_THRESHOLD = 5
+
+
+def classify_tb_quality(kill: Mapping[str, Any] | None, *,
+                        threshold: int = TB_KILL_THRESHOLD) -> str | None:
+    """Split tb_quality verdict from a kill-measurement record.
+
+    Precedence is measurement validity first: a TB that does not
+    compile (gold baseline or any mutant compile_error) has no kill
+    measurement at all -> compile_error. A TB that compiles but
+    fails the gold baseline would "kill" everything including gold,
+    so its kill count is meaningless -> gold_false_positive, even
+    at 6/6. Only a clean baseline with kill below threshold is
+    weak_kill. Returns None when quality passes (clean baseline,
+    kill >= threshold) or when no measurement exists (kill None:
+    TB never measured, e.g. gate stopped earlier -- not a quality
+    verdict and must not be labelled weak).
+    """
+    if not kill:
+        return None
+    baseline = str(kill.get("gold_baseline") or "")
+    detail = kill.get("detail") or []
+    mutant_compile = any(
+        str(d.get("result") or "") == "compile_error"
+        for d in detail if isinstance(d, Mapping))
+    if baseline == "compile_error" or mutant_compile:
+        return "tb_quality:compile_error"
+    if baseline == "fail" or kill.get("gold_false_positive"):
+        # Legacy records set gold_false_positive=True also for
+        # compile_error baselines; those returned above, so here it
+        # means a genuine baseline failure.
+        return "tb_quality:gold_false_positive"
+    killed = kill.get("killed")
+    if killed is not None and int(killed) < threshold:
+        return "tb_quality:weak_kill"
+    return None
+
+
+def remap_historical_tb_quality(record: Mapping[str, Any]) -> str | None:
+    """Map a historical final_failure_class to the split labels.
+
+    Historical mapping declaration: pre-split records carry the
+    aggregate "tb_quality:weak". When the record also carries its
+    kill measurement, the split label is re-derived with
+    classify_tb_quality (diagnostic relabelling only; the formal
+    score and the original label in the archived record do not
+    change). Without a kill measurement the aggregate cannot be
+    split after the fact and is returned unchanged -- never guess
+    a subclass. Non-tb_quality labels pass through.
+    """
+    label = record.get("final_failure_class")
+    if label != LEGACY_TB_QUALITY_LABEL:
+        return label
+    split = classify_tb_quality(record.get("kill"))
+    return split if split is not None else LEGACY_TB_QUALITY_LABEL
 
 
 def tool_retry_decision(detail: str, retries_used: int) -> dict[str, Any]:
@@ -144,7 +215,16 @@ def _classify_stage(stage: Mapping[str, Any]) -> str | None:
             return "tool:error"
         return "sim:behavior"
     if name == "tb_quality":
-        return "tb_quality:weak"
+        data = stage.get("data") or {}
+        kill = data.get("kill") if isinstance(data, Mapping) else None
+        split = classify_tb_quality(kill)
+        if split:
+            return split
+        if "compile" in low:
+            return "tb_quality:compile_error"
+        if "false_positive" in low or "gold baseline" in low:
+            return "tb_quality:gold_false_positive"
+        return "tb_quality:weak_kill"
     if name == "tb_compile":
         return "sim:tb_compile"
     if name == "runtime":
