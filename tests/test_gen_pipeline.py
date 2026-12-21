@@ -4,6 +4,7 @@ import shutil
 import sys
 import tempfile
 import unittest
+from unittest import mock
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "src"))
@@ -228,7 +229,25 @@ class DeterministicInterfaceRepairTest(unittest.TestCase):
                             "      shadow_q <= count_o;\n"
                             "    end\n  end\nendmodule")
         rtl.write_text(text)
-        out = gen_gate(self.root, "counter_v1")
+        # Force the elaboration-failure path deterministically: newer
+        # Yosys accepts int'(...) casts and elaborates cleanly (no
+        # repair triggered), older Yosys (0.33) rejects them. Mock
+        # only the first elaboration to fail with the observed error
+        # shape; repair verification re-elaborates for real.
+        from gen import pipeline as gen_pipeline
+        real_elaborate = gen_pipeline._elaborate_ports
+        calls = {"n": 0}
+
+        def flaky_elaborate(rtl_path, spec, timeout_s):
+            calls["n"] += 1
+            if calls["n"] == 1:
+                return None, ("counter.sv:42: ERROR: syntax error, "
+                              "unexpected TOK_ID, expecting ')'")
+            return real_elaborate(rtl_path, spec, timeout_s)
+
+        with mock.patch.object(gen_pipeline, "_elaborate_ports",
+                               side_effect=flaky_elaborate):
+            out = gen_gate(self.root, "counter_v1")
         iface = [s for s in out["stages"] if s["stage"] == "interface"][0]
         self.assertEqual(iface["status"], "pass", out)
         repair = iface["data"]["deterministic_repair"]
