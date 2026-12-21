@@ -4,6 +4,7 @@ import shutil
 import sys
 import tempfile
 import unittest
+from unittest import mock
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "src"))
@@ -201,3 +202,82 @@ class NormalizeAndLimitsTest(unittest.TestCase):
         self.assertIn("count_o", text)
         self.assertIn("explicit widths", text)
         self.assertIn("no lint waiver", text)
+
+
+class DeterministicInterfaceRepairTest(unittest.TestCase):
+    """crc_packet_parser smoke case: int'(MAX_PAYLOAD) elaboration
+    syntax error must be repaired deterministically, verified by
+    re-elaboration, without a model repair round."""
+
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.root = make_root(Path(self.tmp.name))
+
+    def tearDown(self):
+        self.tmp.cleanup()
+
+    @unittest.skipUnless(shutil.which("yosys"),
+                         "yosys required for interface elaboration")
+    def test_int_cast_stripped_and_gate_passes(self):
+        rtl = self.root / "gen" / "counter_v1" / "rtl" / "counter.sv"
+        text = rtl.read_text()
+        # Inject the crc shape into the counter fixture.
+        text = text.replace("endmodule",
+                            "  logic [7:0] shadow_q;\n"
+                            "  always_ff @(posedge clk) begin\n"
+                            "    for (int i = 0; i < int'(8); i++) begin\n"
+                            "      shadow_q <= count_o;\n"
+                            "    end\n  end\nendmodule")
+        rtl.write_text(text)
+        # Force the elaboration-failure path deterministically: newer
+        # Yosys accepts int'(...) casts and elaborates cleanly (no
+        # repair triggered), older Yosys (0.33) rejects them. Mock
+        # only the first elaboration to fail with the observed error
+        # shape; repair verification re-elaborates for real.
+        from gen import pipeline as gen_pipeline
+        real_elaborate = gen_pipeline._elaborate_ports
+        calls = {"n": 0}
+
+        def flaky_elaborate(rtl_path, spec, timeout_s):
+            calls["n"] += 1
+            if calls["n"] == 1:
+                return None, ("counter.sv:42: ERROR: syntax error, "
+                              "unexpected TOK_ID, expecting ')'")
+            return real_elaborate(rtl_path, spec, timeout_s)
+
+        with mock.patch.object(gen_pipeline, "_elaborate_ports",
+                               side_effect=flaky_elaborate):
+            out = gen_gate(self.root, "counter_v1")
+        iface = [s for s in out["stages"] if s["stage"] == "interface"][0]
+        self.assertEqual(iface["status"], "pass", out)
+        repair = iface["data"]["deterministic_repair"]
+        self.assertFalse(repair["counts_repair_round"])
+        self.assertNotIn("int'(", rtl.read_text())
+        self.assertTrue((self.root / "data" / "gen"
+                         / "counter_v1.interface-repair.json").is_file())
+
+    def test_port_rename_single_missing_extra(self):
+        from gen import deterministic_interface_repair
+        evidence = {"type": "interface_diff", "diff": [
+            {"kind": "missing_port", "port": "count_o",
+             "expected": {"dir": "output", "width": 8}, "actual": None},
+            {"kind": "extra_port", "port": "cnt_o",
+             "expected": None,
+             "actual": {"dir": "output", "width": 8}}]}
+        fix = deterministic_interface_repair(
+            "module m(output logic [7:0] cnt_o); assign cnt_o = 0; "
+            "endmodule\n", evidence)
+        self.assertTrue(fix["changed"])
+        self.assertIn("count_o", fix["text"])
+        self.assertNotIn("cnt_o", fix["text"])
+
+    def test_width_mismatch_not_auto_repaired(self):
+        from gen import deterministic_interface_repair
+        evidence = {"type": "interface_diff", "diff": [
+            {"kind": "width", "port": "count_o",
+             "expected": 8, "actual": 4}]}
+        fix = deterministic_interface_repair("module m; endmodule\n",
+                                             evidence)
+        self.assertFalse(fix["changed"])
+        self.assertEqual(fix["actions"], [])
+
