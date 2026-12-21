@@ -631,6 +631,67 @@ def _port_diff(spec: Spec, actual: dict) -> tuple[list[str], list[dict]]:
     return problems, diff
 
 
+def _pyslang_fallback_evidence(rtl: Path,
+                               spec: Spec) -> dict[str, Any]:
+    """pyslang fallback interface evidence (record-only).
+
+    Spike 2026-12-21: pyslang port extraction agreed with Yosys
+    34/34 and succeeded on the crc int'(...) cases Yosys rejects.
+    But slang's accept set differs from the verdict compiler, so
+    this never gates, never passes/fails a stage, and never
+    triggers or blocks deterministic repair -- it only enriches
+    the evidence pack when Yosys elaboration fails, so the repair
+    round sees the actual port table and diff. pyslang is an
+    optional dependency: unavailable or erroring degrades to an
+    ``available: False`` record, never an exception (CI has no
+    pyslang and must not fail on its absence).
+    """
+    base: dict[str, Any] = {"type": "pyslang_fallback",
+                            "tool": "pyslang",
+                            "record_only": True}
+    try:
+        from pyslang import ast, syntax
+    except Exception as exc:  # ImportError or broken install
+        return {**base, "available": False,
+                "reason": f"pyslang unavailable: {type(exc).__name__}"}
+    try:
+        text = rtl.read_text(encoding="utf-8", errors="replace")
+        tree = syntax.SyntaxTree.fromText(text)
+        comp = ast.Compilation()
+        comp.addSyntaxTree(tree)
+        instances = list(comp.getRoot().topInstances)
+        inst = next((m for m in instances if m.name == spec.module),
+                    instances[0] if instances else None)
+        if inst is None:
+            return {**base, "available": True, "ports": {},
+                    "diff": [], "problems": ["no top instance found"]}
+        dirs = {"In": "input", "Out": "output", "InOut": "inout",
+                "Ref": "ref"}
+        actual: dict[str, tuple] = {}
+        ports: dict[str, dict[str, Any]] = {}
+        for port in inst.body.portList:
+            direction = dirs.get(
+                str(port.direction).rsplit(".", 1)[-1],
+                str(port.direction).lower())
+            width = int(getattr(port.type, "bitWidth", 0) or 0)
+            # Unpacked-dimension ports report bitWidth 0; record
+            # width as None plus the type string instead of a
+            # misleading 0-width diff.
+            actual[port.name] = (direction, width or None)
+            ports[port.name] = {
+                "dir": direction, "width": width or None,
+                "signed": bool(getattr(port.type, "isSigned", False)),
+                "type": str(port.type)}
+        problems, diff = _port_diff(spec, actual)
+        return {**base, "available": True, "module": inst.name,
+                "ports": dict(sorted(ports.items())),
+                "diff": diff, "problems": problems}
+    except Exception as exc:
+        return {**base, "available": False,
+                "reason": f"pyslang extraction failed: "
+                          f"{type(exc).__name__}: {exc}"[:300]}
+
+
 def _try_deterministic_repair(root: Path, spec: Spec, rtl: Path,
                               evidence: dict[str, Any],
                               timeout_s: float) -> Stage | None:
@@ -688,10 +749,16 @@ def _interface_stage(root: Path, spec: Spec, timeout_s: float) -> Stage:
     """
     rtl = artifact_paths(root, spec)["rtl"]
     if shutil.which("yosys") is None:
-        return Stage("interface", "error", "yosys not available")
+        return Stage("interface", "error", "yosys not available",
+                     {"pyslang_fallback":
+                      _pyslang_fallback_evidence(rtl, spec)})
     actual, out = _elaborate_ports(rtl, spec, timeout_s)
     if actual is None:
         evidence = _elaboration_evidence(out, rtl)
+        # Record-only enrichment; deterministic repair triggering
+        # keys off evidence["type"] and is unchanged.
+        evidence["pyslang_fallback"] = _pyslang_fallback_evidence(
+            rtl, spec)
         fixed = _try_deterministic_repair(root, spec, rtl, evidence,
                                           timeout_s)
         if fixed is not None:
