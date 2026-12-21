@@ -215,6 +215,8 @@ class DeterministicInterfaceRepairTest(unittest.TestCase):
     def tearDown(self):
         self.tmp.cleanup()
 
+    @unittest.skipUnless(shutil.which("yosys"),
+                         "yosys required for interface elaboration")
     def test_int_cast_stripped_and_gate_passes(self):
         rtl = self.root / "gen" / "counter_v1" / "rtl" / "counter.sv"
         text = rtl.read_text()
