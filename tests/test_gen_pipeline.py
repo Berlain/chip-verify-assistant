@@ -281,3 +281,64 @@ class DeterministicInterfaceRepairTest(unittest.TestCase):
         self.assertFalse(fix["changed"])
         self.assertEqual(fix["actions"], [])
 
+
+
+class PyslangFallbackTest(unittest.TestCase):
+    """pyslang fallback interface evidence: record-only enrichment
+    on Yosys elaboration failure; never gates, never triggers or
+    blocks deterministic repair, degrades gracefully without
+    pyslang (CI has none)."""
+
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.root = make_root(Path(self.tmp.name))
+        self.rtl = (self.root / "gen" / "counter_v1" / "rtl"
+                    / "counter.sv")
+        from gen.pipeline import load_spec as ls
+        self.spec = ls(self.root, "counter_v1")
+
+    def tearDown(self):
+        self.tmp.cleanup()
+
+    def test_unavailable_degrades_without_exception(self):
+        from gen import pipeline as gen_pipeline
+        with mock.patch.dict(sys.modules, {"pyslang": None}):
+            ev = gen_pipeline._pyslang_fallback_evidence(
+                self.rtl, self.spec)
+        self.assertFalse(ev["available"])
+        self.assertTrue(ev["record_only"])
+
+    @unittest.skipUnless(
+        __import__("importlib.util", fromlist=["util"])
+        .find_spec("pyslang"),
+        "pyslang not installed (optional dependency)")
+    def test_extraction_reports_port_diff(self):
+        from gen import pipeline as gen_pipeline
+        self.rtl.write_text(
+            "module counter (input logic clk, input logic rst_n,\n"
+            "  input logic en_i, output logic [3:0] count_o,\n"
+            "  output logic overflow_o);\n"
+            "  always_comb count_o = int'(8);\nendmodule\n")
+        ev = gen_pipeline._pyslang_fallback_evidence(
+            self.rtl, self.spec)
+        self.assertTrue(ev["available"], ev)
+        self.assertEqual(ev["ports"]["count_o"]["width"], 4)
+        self.assertTrue(any(d["kind"] == "width"
+                            and d["port"] == "count_o"
+                            for d in ev["diff"]), ev)
+
+    def test_elaboration_failure_still_fails_with_evidence(self):
+        # Record-only: fallback evidence must not turn a Yosys
+        # elaboration failure into a pass, with or without pyslang.
+        from gen import pipeline as gen_pipeline
+        with mock.patch.object(gen_pipeline.shutil, "which",
+                               return_value="/usr/bin/yosys"), \
+                mock.patch.object(
+                    gen_pipeline, "_elaborate_ports",
+                    return_value=(None, "counter.sv:1: ERROR: boom")):
+            stage = gen_pipeline._interface_stage(
+                self.root, self.spec, 10.0)
+        self.assertEqual(stage.status, "fail")
+        fallback = stage.data["evidence"]["pyslang_fallback"]
+        self.assertTrue(fallback["record_only"])
+        self.assertIn("available", fallback)
