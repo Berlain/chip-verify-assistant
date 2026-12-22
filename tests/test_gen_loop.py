@@ -244,6 +244,41 @@ class TbRepairRoutingTest(unittest.TestCase):
         self.assertIn("gold (correct) design", fp)
         self.assertNotIn("Strengthen checks", fp)
 
+    def test_gold_false_positive_prompt_embeds_baseline_errors(self):
+        from gen.loop import tb_repair_prompt
+        ev = {"baseline_errors":
+              "ERROR [615000]: rdata_o differs from expected\n"
+              "axil_reg_slave_tb done: checks=24837 errors=3"}
+        text = tb_repair_prompt("tb_quality:gold_false_positive", ev)
+        self.assertIn("ERROR [615000]: rdata_o differs", text)
+        self.assertIn("checks=24837 errors=3", text)
+        self.assertIn("hand-computed", text)
+        self.assertIn("the spec wins", text)
+        self.assertNotIn("Strengthen checks", text)
+        # No evidence recorded: still routed, absence is explicit.
+        bare = tb_repair_prompt("tb_quality:gold_false_positive")
+        self.assertIn("no baseline mismatch output recorded", bare)
+
+    def test_extract_baseline_errors_bounded(self):
+        from gen.loop import extract_baseline_errors
+        out = "\n".join(
+            [f"ERROR [{i}]: mismatch {i} " + "x" * 200
+             for i in range(20)]
+            + ["ERROR: /home/runner/work/m_tb.sv:318: $urandom seed",
+               "m_tb done: checks=407932 errors=15"])
+        text = extract_baseline_errors(out)
+        self.assertLessEqual(len(text), 1200)
+        self.assertIn("ERROR [0]: mismatch 0", text)
+        self.assertIn("checks=407932 errors=15", text)
+        self.assertNotIn("ERROR [9]:", text)
+        self.assertNotIn("/home/runner", text)
+        self.assertEqual(extract_baseline_errors(""), "")
+        runtime = extract_baseline_errors(
+            "ERROR: /tmp/x/down_counter_tb.sv:318: $urandom's seed "
+            "must be an integer/time variable or a register.")
+        self.assertIn("down_counter_tb.sv:318", runtime)
+        self.assertNotIn("/tmp/x", runtime)
+
     def test_tool_crash_label_and_prompt(self):
         from gen.loop import tb_repair_prompt
         self.assertEqual(classify_tb_quality(

@@ -137,7 +137,11 @@
   首错进证据包，失败类 `sim:tb_compile` 路由 tb_repair。
   tb_repair 按标签分流：compile_error 给编译首错原文 +
   子集清单 + 最小改动令（禁加强检查），weak_kill 才加强
-  检查，gold_false_positive 修基线假设。iverilog abort
+  检查，gold_false_positive 给基线运行前 N 条 ERROR +
+  checks/errors 汇总原文（`extract_baseline_errors` 确定性
+  抽取、≤1200 字符）并指引先核对 directed 手算期望与
+  激励周期计数（2026-12-22 补证据接线，此前 gold 修复轮
+  拿不到 mismatch 明细、属盲修）。iverilog abort
   （信号退出/rc 134）单独记 `tool:crash`，不算模型/TB
   失败，retry_or_stop。
 - **失败分类**：canonical enum（whitelist/scan/interface/

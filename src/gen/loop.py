@@ -453,6 +453,39 @@ TB_SUBSET_RULES = (
 )
 
 
+def extract_baseline_errors(output: str, *, max_lines: int = 8,
+                            max_chars: int = 1200) -> str:
+    """Deterministic bounded evidence from a TB baseline run.
+
+    First ``max_lines`` ERROR lines plus the checks=/errors=
+    summary line, directory prefixes stripped, total bounded by
+    ``max_chars`` (summary line always kept). The gold baseline
+    run's raw output is otherwise discarded by harnesses, which
+    left gold_false_positive repair rounds blind: told the TB
+    fails on the gold design but not which checks, expected vs
+    actual (milestone 12x1 decomposition, 2026-12-22)."""
+    lines: list[str] = []
+    summary = ""
+    for raw in str(output or "").splitlines():
+        line = re.sub(r"(?:/[\w.\-]+)+/", "", raw.strip())
+        if not line:
+            continue
+        if "checks=" in line and "errors=" in line:
+            summary = line
+        elif "ERROR" in line and len(lines) < max_lines:
+            lines.append(line)
+    if summary and summary not in lines:
+        lines.append(summary)
+    text = "\n".join(lines)
+    if len(text) > max_chars:
+        if summary and len(summary) < max_chars:
+            text = (text[:max_chars - len(summary) - 1].rstrip()
+                    + "\n" + summary)
+        else:
+            text = text[:max_chars]
+    return text
+
+
 def tb_repair_prompt(failure_class: str,
                      evidence: Mapping[str, Any] | None = None,
                      *, detail: str = "") -> str:
@@ -464,7 +497,9 @@ def tb_repair_prompt(failure_class: str,
     compile_error gets the compiler's first error verbatim plus
     the declared tool subset and a minimal-change order;
     weak_kill keeps the strengthen-checks instruction;
-    gold_false_positive is told the baseline itself fails;
+    gold_false_positive is told the baseline itself fails and
+    gets the baseline ERROR lines verbatim (evidence
+    ``baseline_errors``, see extract_baseline_errors);
     tool:crash is not a model repair at all.
     """
     evidence = evidence or {}
@@ -493,13 +528,29 @@ def tb_repair_prompt(failure_class: str,
               "new ones is forbidden this round.\n"
             f"TB subset (hard):\n{subset}\n")
     if failure_class == "tb_quality:gold_false_positive":
+        baseline = evidence.get("baseline_errors") or detail
+        if isinstance(baseline, (list, tuple)):
+            baseline = "\n".join(str(x) for x in baseline)
+        baseline = str(baseline or "").strip()[:1200]
+        evidence_block = (
+            "Baseline mismatch evidence (first ERROR lines + "
+            f"summary, verbatim):\n{baseline}\n"
+            if baseline else
+            "(no baseline mismatch output recorded)\n")
         return (
             "The generated testbench compiles but fails on the "
             "gold (correct) design, so its kill count is "
-            "meaningless. Fix the TB's own checking/timing "
-            "assumptions so it passes the gold baseline; do not "
-            "weaken checks into vacuity and do not change the "
-            f"RTL.\nTB subset (hard):\n{subset}\n")
+            "meaningless.\n"
+            + evidence_block
+            + "First re-check the directed hand-computed "
+              "expectations and stimulus cycle counting behind "
+              "these mismatches against the spec; when the "
+              "reference model and a directed expectation "
+              "disagree, the spec wins. Fix the TB's own "
+              "checking/timing assumptions so it passes the gold "
+              "baseline; do not weaken checks into vacuity and "
+              "do not change the RTL.\n"
+              f"TB subset (hard):\n{subset}\n")
     if failure_class == "tool:crash":
         return (
             "The compiler aborted (tool_crash): this is a tool "
