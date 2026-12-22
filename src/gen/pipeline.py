@@ -4,7 +4,7 @@ Deterministic only -- this module never calls a model. It validates a
 structured spec, checks generated artifacts against a positive
 whitelist, scans untrusted artifacts before any tool sees them, runs
 the static gate chain (path -> scan -> interface -> lint -> synth ->
-simrun verdict), and registers a passing artifact as a simrun case
+tb_compile -> simrun verdict), and registers a passing artifact as a simrun case
 with an explicit verdict source (design-gen-design.md section 3).
 
 Verdict independence (H1): the verdict testbench must come from the
@@ -56,6 +56,74 @@ CODING_RULES = (
     "no lint waiver comments (lint_off/lint_save/pragma); "
     "waivers are harness-held only",
     "no force/release/bind/defparam/DPI/hierarchical references",
+    # TB subset (2026-12-22 compile_error decomposition): 5/6
+    # compile_error TBs were legal SV rejected by the verdict
+    # compiler; the subset was never declared. TB compiles with
+    # the RTL alone under Icarus Verilog 12 (-g2012), same
+    # command as kill measurement.
+    "generated TB must compile with Icarus Verilog 12 (-g2012) "
+    "together with the RTL alone: no concurrent assertions "
+    "(assert/assume/cover property) in the TB, use immediate "
+    "assertions; no return/break inside tasks, use a status "
+    "flag; no struct or nested queue types, use plain "
+    "arrays with head/tail pointers for the reference model; "
+    "no array default-pattern initialization ('{default: ...}), "
+    "initialize in an initial block or loop",
+    "TB must not instantiate the SVA checker module; SVA is a "
+    "standalone artifact and is not part of the TB compile "
+    "file set",
+    "no SystemVerilog reserved words (e.g. expect) as "
+    "task/function/variable identifiers",
+)
+
+# SystemVerilog reserved words; shared with evalset (which imports
+# this table) so the scan blacklist and the spec leakage check
+# cannot drift apart.
+SV_KEYWORDS = frozenset("""
+always always_comb always_ff assign begin bit break byte case casex
+casez clocking const continue default disable do else end endcase
+endfunction endgenerate endmodule endpackage endprogram endproperty
+endsequence endtask enum event expect export extends extern final for
+foreach forever fork forkjoin function generate genvar if import
+initial inout input inside int integer interface join join_any
+join_none local localparam logic longint modport module new null
+output package parameter posedge negedge priority program property
+protected pure rand randc ref reg return sequence shortint signed
+static string struct super tagged task this time timeunit timeprecision
+type typedef union unique until untyped use var virtual void wait
+while wire with within
+""".split())
+
+# TB construct blacklist (scan layer): constructs legal in modern
+# SV but rejected by Icarus 12, the kill-measurement compiler.
+# Hits are deterministic evidence with the replacement pattern,
+# routed to tb_repair -- never a terminal verdict on the model.
+# (construct, pattern, alternative)
+_TB_CONSTRUCT_BLACKLIST = (
+    ("concurrent_assertion",
+     re.compile(r"\b(?:assert|assume|cover)\s+property\b"),
+     "use immediate assertions (assert (...) else $error) in the TB"),
+    ("break",
+     re.compile(r"\bbreak\s*;"),
+     "replace break with a status/done flag checked by the loop"),
+    ("struct_type",
+     re.compile(r"\bstruct\b"),
+     "replace struct with plain packed vectors or parallel arrays"),
+    # Plain queues of packed vectors compile under Icarus 12
+    # (sync_fifo_af milestone TB killed 6/6 with ref_mem [$]);
+    # only nested queues / struct queues are rejected, and the
+    # struct half is caught by struct_type above.
+    ("nested_queue",
+     re.compile(r"\[\s*\$\s*(?::[^\]]*)?\]\s*\[\s*\$"),
+     "replace nested queues with fixed-size arrays + head/tail "
+     "pointers"),
+    ("array_default_init",
+     re.compile(r"'\{\s*default\s*:"),
+     "initialize arrays in an initial block or for loop"),
+    ("sva_instantiation",
+     re.compile(r"\b(\w+_sva)\s+\w+\s*\("),
+     "TB must not instantiate the SVA checker; SVA is a "
+     "standalone artifact outside the TB compile file set"),
 )
 
 
@@ -430,8 +498,47 @@ def normalize_artifacts(root: Path, spec: Spec) -> Stage:
                   "changed": [r["kind"] for r in records]})
 
 
+def _tb_construct_hits(code_only: str, filename: str) -> list[dict]:
+    """Blacklist hits in generated TB (code-only view, line-aware).
+
+    return/break are only flagged inside task bodies: return with
+    a value is ordinary function code, and flagging it would
+    repeat the B2 scan false-positive lesson. break is flagged
+    anywhere in the TB (Icarus 12 rejects it in loops too).
+    """
+    hits: list[dict] = []
+
+    def add(construct: str, pos: int, alternative: str) -> None:
+        hits.append({"construct": construct, "file": filename,
+                     "line": code_only.count("\n", 0, pos) + 1,
+                     "alternative": alternative})
+
+    for construct, pattern, alternative in _TB_CONSTRUCT_BLACKLIST:
+        for match in pattern.finditer(code_only):
+            add(construct, match.start(), alternative)
+    for task in re.finditer(r"\btask\b.*?\bendtask\b",
+                            code_only, flags=re.S):
+        for match in re.finditer(r"\breturn\b[^;]*;",
+                                 task.group(0)):
+            add("task_return", task.start() + match.start(),
+                "replace return inside tasks with a status flag "
+                "and structured if/else")
+    # Reserved word as task/function name: the name is the last
+    # identifier before '(' or ';' (return types like
+    # "function automatic logic [7:0] foo" must not flag "logic").
+    for match in re.finditer(
+            r"\b(?:task|function)\b([^;(]*)[;(]", code_only):
+        idents = re.findall(r"[A-Za-z_]\w*", match.group(1))
+        if idents and idents[-1] in SV_KEYWORDS:
+            add("reserved_identifier", match.start(),
+                f"{idents[-1]!r} is a SystemVerilog reserved "
+                "word; rename the task/function")
+    return sorted(hits, key=lambda h: (h["line"], h["construct"]))
+
+
 def _scan_artifacts(root: Path, spec: Spec) -> Stage:
     problems: list[str] = []
+    tb_hits: list[dict] = []
     for kind, path in artifact_paths(root, spec).items():
         if not path.is_file():
             continue
@@ -453,8 +560,20 @@ def _scan_artifacts(root: Path, spec: Spec) -> Stage:
                     continue
                 problems.append(f"{path.name}: {label}")
                 break
+        if kind == "tb":
+            tb_hits.extend(_tb_construct_hits(code_only, path.name))
+    for hit in tb_hits:
+        problems.append(
+            f"{hit['file']}:{hit['line']}: TB construct "
+            f"{hit['construct']} not in Icarus 12 subset "
+            f"(tb_compile:{hit['construct']}); "
+            f"{hit['alternative']}")
     if problems:
-        return Stage("scan", "fail", "; ".join(sorted(set(problems))))
+        data = ({"evidence": {"type": "tb_construct_blacklist",
+                              "hits": tb_hits[:20]}}
+                if tb_hits else {})
+        return Stage("scan", "fail", "; ".join(sorted(set(problems))),
+                     data)
     return Stage("scan", "pass", "no denied constructs")
 
 
@@ -813,6 +932,85 @@ def _lint_stage(root: Path, spec: Spec, timeout_s: float) -> Stage:
                  evidence)
 
 
+def _tb_compile_evidence(out: str, tb: Path,
+                         hits: list[dict]) -> dict[str, Any]:
+    """First-error evidence for a generated-TB compile failure.
+
+    The repair round must see the compiler's first error verbatim
+    (file:line:message, basename only -- no local absolute paths)
+    plus the construct class, or it blind-rewrites the TB and
+    the compile_error reproduces (milestone 12x1: 4/4 unchanged
+    after two tb_repair rounds).
+    """
+    m = re.search(r"([^\s:]+\.(?:sv|v)):(\d+):\s*(?:error:\s*)?(.+)",
+                  out)
+    construct = hits[0]["construct"] if hits else "syntax"
+    if not hits and "Unknown module" in out:
+        construct = "unknown_module"
+    return {"type": "tb_compile", "construct": construct,
+            "file": Path(m.group(1)).name if m else tb.name,
+            "line": int(m.group(2)) if m else None,
+            "message": (m.group(3).strip()[:300] if m
+                        else out.strip()[-300:]),
+            "first_error": out.strip().splitlines()[0][:300]
+            if out.strip() else "",
+            "blacklist_hits": hits[:20],
+            "tool": "iverilog -g2012 (RTL + generated TB)"}
+
+
+def _tb_compile_stage(root: Path, spec: Spec,
+                      timeout_s: float) -> Stage:
+    """Compile generated RTL + generated TB (kill-measurement cmd).
+
+    The generated TB's first compile used to happen inside kill
+    measurement, after the gate, with no feedback channel: sim
+    verdict uses the gold TB, lint checks RTL only. This stage
+    runs the identical iverilog command as kill measurement
+    (RTL + TB, no SVA file) inside the gate so compile_error
+    surfaces in round 0 with first-error evidence. A tool abort
+    (signal exit / rc 134) is tool_crash, never a TB verdict.
+    """
+    paths = artifact_paths(root, spec)
+    tb = paths["tb"]
+    if not tb.is_file():
+        return Stage("tb_compile", "skipped",
+                     "no generated TB artifact; tb_compile not "
+                     "applicable")
+    if shutil.which("iverilog") is None:
+        return Stage("tb_compile", "error", "iverilog not available")
+    text = tb.read_text(encoding="utf-8", errors="replace")
+    code_only, _ = _strip_comments_and_strings(text)
+    hits = _tb_construct_hits(code_only, tb.name)
+    with tempfile.TemporaryDirectory(prefix="gen-tb-compile-") as tmp:
+        code, out = _run_tool(
+            ["iverilog", "-g2012", "-o", str(Path(tmp) / "sim.vvp"),
+             str(paths["rtl"]), str(tb)],
+            cwd=Path(tmp), timeout_s=timeout_s, env=_tool_env())
+    if code is None:
+        return Stage("tb_compile", "error", out)
+    if code < 0 or code == 134:
+        # iverilog internal assertion abort (packet_fifo queue
+        # construct): a tool defect, labelled separately so it
+        # is never counted against the model or the TB.
+        return Stage("tb_compile", "error",
+                     f"tool_crash: iverilog aborted (rc={code})",
+                     {"evidence": {"type": "tool_crash",
+                                   "tool": "iverilog -g2012",
+                                   "returncode": code,
+                                   "blacklist_hits": hits[:20],
+                                   "output_tail": out.strip()[-300:]}})
+    if code != 0:
+        evidence = _tb_compile_evidence(out, tb, hits)
+        return Stage("tb_compile", "fail",
+                     f"tb_compile:{evidence['construct']}: "
+                     f"{evidence['file']}:{evidence['line']}: "
+                     f"{evidence['message']}",
+                     {"evidence": evidence})
+    return Stage("tb_compile", "pass",
+                 "generated TB compiles with RTL under "
+                 "iverilog -g2012 (kill-measurement command)")
+
+
 def _synth_stage(root: Path, spec: Spec, timeout_s: float) -> Stage:
     rtl = artifact_paths(root, spec)["rtl"]
     if shutil.which("yosys") is None:
@@ -904,7 +1102,8 @@ def gen_gate(root: Path, spec_id: str, *, verdict_source: str | None = None,
         stages.append(stage)
         if stage.status != "pass":
             return _gate_record(spec, stages)
-    for fn in (_interface_stage, _lint_stage, _synth_stage):
+    for fn in (_interface_stage, _lint_stage, _synth_stage,
+               _tb_compile_stage):
         stage = fn(root, spec, timeout_s)
         stages.append(stage)
         if stage.status != "pass":

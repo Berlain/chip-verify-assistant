@@ -120,9 +120,26 @@
   杀伤，误报率单列；分母为冻结 killable 数，阈值 ≥5/6，
   报三类计数与置信区间。等价变异排除须给理由。
 - **门禁链**（生成）：路径白名单 → 危险构造扫描 → 接口对齐
-  （Yosys port JSON）→ Verilator lint → Yosys 综合 → simrun
-  判定。每工具独立超时/输出上限/临时目录，工具错误与设计
-  失败分开记。lint 保持严格，不静默格式化，waiver 尝试硬拒。
+  （Yosys port JSON）→ Verilator lint → Yosys 综合 →
+  tb_compile 预检 → simrun 判定。每工具独立超时/输出上限/
+  临时目录，工具错误与设计失败分开记。lint 保持严格，
+  不静默格式化，waiver 尝试硬拒。
+- **tb_compile 预检与 TB 子集**（2026-12-22 compile_error
+  成因分解后）：生成 TB 此前首次编译在 kill 测量、无反馈
+  通道，5/6 compile_error 是合法 SV 被 Icarus 12 拒绝
+  （并发断言、task 内 return/break、struct/queue、数组
+  default 初始化），另有 TB 实例化 SVA 的文件集契约问题。
+  现在生成提示声明 TB 子集（Icarus Verilog 12 `-g2012`、
+  RTL+TB 单独编译、TB 不得实例化 SVA、保留字不得作
+  标识符，给替代模式）；scan 层构造黑名单命中产确定性
+  证据（construct/file:line/替代写法）；gen_gate 新增
+  tb_compile 阶段用与 kill 测量相同命令编译生成 RTL+TB，
+  首错进证据包，失败类 `sim:tb_compile` 路由 tb_repair。
+  tb_repair 按标签分流：compile_error 给编译首错原文 +
+  子集清单 + 最小改动令（禁加强检查），weak_kill 才加强
+  检查，gold_false_positive 修基线假设。iverilog abort
+  （信号退出/rc 134）单独记 `tool:crash`，不算模型/TB
+  失败，retry_or_stop。
 - **失败分类**：canonical enum（whitelist/scan/interface/
   lint/synth/sim/tb_quality/tool/runtime/safety/spec 等），
   主失败类 + `all_diagnostics` 审计，逐类 fixture。

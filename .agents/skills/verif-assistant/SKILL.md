@@ -216,7 +216,7 @@ Do not paste the full retrieved_text or memory_text.
 ## 设计生成管线（方向 B B1）
 
 - 规格只选 `spec_id`（`specs/<spec_id>.md` 注册），先 `gen_spec_check` 校验；产物只落 `gen/<spec_id>/{rtl,tb,assert}/` 白名单路径，行数上限 RTL 400 硬上限，TB 600/断言 200 软警告不拦截。
-- 生成后调 `gen_gate` 跑门禁链（白名单→扫描→接口对齐→lint→综合）；无判定来源时结果只是 `static_pass`，不要报成通过。
+- 生成后调 `gen_gate` 跑门禁链（白名单→扫描→接口对齐→lint→综合→tb_compile 预检）；无判定来源时结果只是 `static_pass`，不要报成通过。
 - 判定必须带 `verdict_source` + 注册的 `verdict_tb_id`（`configs/verdict_tbs.toml`）；生成的 TB 永远不能作判定 TB，`degraded` 不计通过。门禁 pass 后才 `gen_register`。
 - 不要用 bash 直接跑仿真器/综合工具绕过门禁与判定契约。
 
@@ -225,3 +225,4 @@ Do not paste the full retrieved_text or memory_text.
 - 显式位宽、无隐式扩展/截断；always_ff 非阻塞、always_comb 阻塞；文件末单换行、无 tab、无尾随空白；端口与规格接口表逐字一致。
 - 格式问题由编排层 normalize 确定性修复（diff 存档、不计修复轮），不要在修复轮里改格式；lint/interface 失败看门禁证据包（rule/file:line、接口 diff）定向修复。
 - 不要写 lint waiver 注释，waiver 只由 harness 持有。
+- 生成 TB 限 Icarus Verilog 12 子集：与 RTL 单独编译（kill 测量同命令），TB 内无并发断言（用 immediate assertion）、task 内无 return/break（用状态标志）、无 struct/queue（用定长数组+头尾指针）、无数组 default 初始化、TB 不实例化 SVA checker、保留字（如 expect）不作标识符。tb_compile 预检首错在门禁证据包；compile_error 修复只做最小改动使 TB 可编译，不要加强检查。
