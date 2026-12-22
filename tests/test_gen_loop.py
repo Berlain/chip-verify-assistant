@@ -213,3 +213,64 @@ class TbQualitySplitTest(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class TbRepairRoutingTest(unittest.TestCase):
+    """tb_repair分流: compile_error gets first error + subset +
+    minimal-change order, never strengthen-checks; weak_kill
+    keeps strengthen; tool_crash is not a model repair."""
+
+    def test_compile_error_prompt(self):
+        from gen.loop import tb_repair_prompt
+        text = tb_repair_prompt(
+            "tb_quality:compile_error",
+            {"first_error": "m_tb.sv:9: syntax error",
+             "construct": "concurrent_assertion",
+             "blacklist_hits": [{
+                 "file": "m_tb.sv", "line": 9,
+                 "construct": "concurrent_assertion",
+                 "alternative": "use immediate assertions"}]})
+        self.assertIn("m_tb.sv:9: syntax error", text)
+        self.assertIn("minimal change", text)
+        self.assertIn("Do NOT strengthen", text)
+        self.assertIn("Icarus Verilog 12", text)
+        self.assertIn("use immediate assertions", text)
+
+    def test_weak_kill_and_false_positive_prompts(self):
+        from gen.loop import tb_repair_prompt
+        weak = tb_repair_prompt("tb_quality:weak_kill")
+        self.assertIn("Strengthen checks", weak)
+        fp = tb_repair_prompt("tb_quality:gold_false_positive")
+        self.assertIn("gold (correct) design", fp)
+        self.assertNotIn("Strengthen checks", fp)
+
+    def test_tool_crash_label_and_prompt(self):
+        from gen.loop import tb_repair_prompt
+        self.assertEqual(classify_tb_quality(
+            {"gold_baseline": "tool_crash", "killed": 0,
+             "detail": []}), "tool:crash")
+        self.assertEqual(classify_tb_quality(
+            {"gold_baseline": "pass", "killed": 0,
+             "detail": [{"result": "tool_crash"}]}), "tool:crash")
+        got = classify_gate(gate(
+            "tb_compile", "tool_crash: iverilog aborted (rc=134)",
+            "error"))
+        self.assertEqual(got["primary"]["failure_class"],
+                         "tool:crash")
+        self.assertEqual(FAILURE_CLASSES["tool:crash"][1],
+                         "retry_or_stop")
+        self.assertIn("not a TB verdict",
+                      tb_repair_prompt("tool:crash"))
+
+    def test_tb_compile_classification_and_evidence(self):
+        rec = {"stages": [{
+            "stage": "tb_compile", "status": "fail",
+            "detail": "tb_compile:break: m_tb.sv:4: syntax error",
+            "data": {"evidence": {"type": "tb_compile",
+                                  "construct": "break"}}}]}
+        got = classify_gate(rec)
+        self.assertEqual(got["primary"]["failure_class"],
+                         "sim:tb_compile")
+        self.assertEqual(got["route"], "tb_repair")
+        self.assertEqual(
+            got["primary"]["stage_evidence"]["construct"], "break")

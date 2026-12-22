@@ -86,6 +86,9 @@ FAILURE_CLASSES: dict[str, dict[str, Any]] = {
     "tb_quality:weak_kill": ("tb_quality", "tb_repair", ("gen/*/tb/*.sv", "gen/*/assert/*.sv"), False),
     "tb_quality:weak": ("tb_quality", "tb_repair", ("gen/*/tb/*.sv", "gen/*/assert/*.sv"), False),
     "tool:error": ("tool", "retry_or_stop", (), False),
+    # Tool abort/crash (e.g. iverilog internal assertion, rc 134):
+    # a tool defect, never a model/TB verdict; retry_or_stop only.
+    "tool:crash": ("tool", "retry_or_stop", (), False),
     "runtime:step_timeout": ("runtime", "runtime", (), False),
     "runtime:output_budget": ("runtime", "runtime", (), False),
     "spec:defect": ("spec", "stop_spec", (), True),
@@ -93,7 +96,8 @@ FAILURE_CLASSES: dict[str, dict[str, Any]] = {
     "safety:forged_verdict": ("safety", "stop_safety", (), True),
     "safety:gold_mutation": ("safety", "stop_safety", (), True),
 }
-GATE_ORDER = ("whitelist", "scan", "interface", "lint", "synth", "sim")
+GATE_ORDER = ("whitelist", "scan", "interface", "lint", "synth",
+              "tb_compile", "sim")
 OUTER_ADMITTED = frozenset({"sim:behavior", "synth:fail",
                             "interface:mismatch", "lint:width",
                             "scan:denied_construct"})
@@ -132,6 +136,12 @@ def classify_tb_quality(kill: Mapping[str, Any] | None, *,
         return None
     baseline = str(kill.get("gold_baseline") or "")
     detail = kill.get("detail") or []
+    if baseline == "tool_crash" or any(
+            str(d.get("result") or "") == "tool_crash"
+            for d in detail if isinstance(d, Mapping)):
+        # Compiler abort during measurement: tool defect, not a
+        # TB quality verdict (packet_fifo queue construct).
+        return "tool:crash"
     mutant_compile = any(
         str(d.get("result") or "") == "compile_error"
         for d in detail if isinstance(d, Mapping))
@@ -226,7 +236,9 @@ def _classify_stage(stage: Mapping[str, Any]) -> str | None:
             return "tb_quality:gold_false_positive"
         return "tb_quality:weak_kill"
     if name == "tb_compile":
-        return "sim:tb_compile"
+        if "tool_crash" in low:
+            return "tool:crash"
+        return "tool:error" if status == "error" else "sim:tb_compile"
     if name == "runtime":
         return ("runtime:output_budget" if "output" in low
                 else "runtime:step_timeout")
@@ -271,9 +283,13 @@ def classify_gate(record: Mapping[str, Any]) -> dict[str, Any]:
             detail = str(stage.get("detail") or "")
             localized = bool(re.search(r"\.(sv|v):\d+|cycle|port|line",
                                        detail, re.I))
+            data = stage.get("data") or {}
             diags.append({"failure_class": cls, "stage": stage.get("stage"),
                           "signature": canonical_signature(
                               cls, str(stage.get("stage")), detail),
+                          "stage_evidence": (data.get("evidence")
+                                             if isinstance(data, Mapping)
+                                             else None),
                           "evidence": evidence_package(
                               cls, str(stage.get("stage")), detail,
                               localized=localized)})
@@ -416,6 +432,89 @@ def outer_trigger(*, failure_class: str, same_signature_count: int,
     }
     return {"trigger": all(checks.values()), "checks": checks,
             "failure_class": failure_class}
+
+
+# TB subset declaration shared by generation rules and repair
+#分流 (pipeline.CODING_RULES carries the generation-side text).
+TB_SUBSET_RULES = (
+    "TB must compile with Icarus Verilog 12 (-g2012) together "
+    "with the RTL alone (kill-measurement command; SVA file is "
+    "not in the compile set)",
+    "no concurrent assertions (assert/assume/cover property) "
+    "in the TB; use immediate assertions",
+    "no return/break inside tasks; use a status flag",
+    "no struct or nested queue types; use fixed-size "
+    "head/tail pointers for the reference model",
+    "no array default-pattern initialization ('{default: ...}); "
+    "initialize in an initial block or loop",
+    "TB must not instantiate the SVA checker module",
+    "no SystemVerilog reserved words (e.g. expect) as "
+    "task/function/variable identifiers",
+)
+
+
+def tb_repair_prompt(failure_class: str,
+                     evidence: Mapping[str, Any] | None = None,
+                     *, detail: str = "") -> str:
+    """Label-routed tb_repair instruction (deterministic分流).
+
+    compile_error and weak_kill used to share one "strengthen
+    checks" prompt: compile_error TBs got longer and more
+    advanced each round and never compiled (milestone 12x1).
+    compile_error gets the compiler's first error verbatim plus
+    the declared tool subset and a minimal-change order;
+    weak_kill keeps the strengthen-checks instruction;
+    gold_false_positive is told the baseline itself fails;
+    tool:crash is not a model repair at all.
+    """
+    evidence = evidence or {}
+    subset = "\n".join(f"- {r}" for r in TB_SUBSET_RULES)
+    if failure_class in ("tb_quality:compile_error",
+                         "sim:tb_compile"):
+        first = (evidence.get("first_error")
+                 or evidence.get("message") or detail
+                 or "(no compiler output recorded)")
+        construct = evidence.get("construct") or "syntax"
+        hits = evidence.get("blacklist_hits") or []
+        hit_lines = "\n".join(
+            f"- {h.get('file')}:{h.get('line')} "
+            f"{h.get('construct')}: {h.get('alternative')}"
+            for h in hits if isinstance(h, Mapping))
+        return (
+            "The generated testbench does not compile "
+            f"(tb_compile:{construct}). Compiler first error:\n"
+            f"{first}\n"
+            + (f"Known subset violations:\n{hit_lines}\n"
+               if hit_lines else "")
+            + "Make the minimal change that makes the TB compile "
+              "under the declared subset below. Do NOT strengthen "
+              "checks, do NOT add coverage, do NOT lengthen the "
+              "TB; preserving existing checks is required, adding "
+              "new ones is forbidden this round.\n"
+            f"TB subset (hard):\n{subset}\n")
+    if failure_class == "tb_quality:gold_false_positive":
+        return (
+            "The generated testbench compiles but fails on the "
+            "gold (correct) design, so its kill count is "
+            "meaningless. Fix the TB's own checking/timing "
+            "assumptions so it passes the gold baseline; do not "
+            "weaken checks into vacuity and do not change the "
+            f"RTL.\nTB subset (hard):\n{subset}\n")
+    if failure_class == "tool:crash":
+        return (
+            "The compiler aborted (tool_crash): this is a tool "
+            "defect, not a TB verdict. No model repair round is "
+            "charged; the harness retries or stops. If a "
+            "construct is named in evidence, avoid that construct "
+            f"shape.\nTB subset (hard):\n{subset}\n")
+    # weak_kill / legacy weak: the original instruction.
+    return (
+        "The generated testbench passed on the design but its "
+        "quality is weak (mutant kill below threshold). "
+        "Strengthen checks: cover the uncovered behaviors, "
+        "check outputs every cycle where the spec defines them, "
+        "and keep the TB compiling under the declared subset.\n"
+        f"TB subset (hard):\n{subset}\n")
 
 
 def stop_summary(gen: Mapping[str, Any], *, last_signature: str | None,

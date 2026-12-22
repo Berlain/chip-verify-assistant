@@ -342,3 +342,151 @@ class PyslangFallbackTest(unittest.TestCase):
         fallback = stage.data["evidence"]["pyslang_fallback"]
         self.assertTrue(fallback["record_only"])
         self.assertIn("available", fallback)
+
+
+class TbCompileStageTest(unittest.TestCase):
+    """tb_compile precheck (2026-12-22 decomposition): generated
+    TB compiles inside the gate with the kill-measurement
+    command; first error is evidence; tool abort is tool_crash.
+    Tool outcomes are mocked so tests are deterministic across
+    iverilog versions (newer releases accept constructs 12.0
+    rejects -- presence/version must not decide the test)."""
+
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.root = make_root(Path(self.tmp.name))
+        from gen.pipeline import load_spec as ls
+        self.spec = ls(self.root, "counter_v1")
+        self.tb = (self.root / "gen" / "counter_v1" / "tb"
+                   / "counter_tb.sv")
+
+    def tearDown(self):
+        self.tmp.cleanup()
+
+    def test_compile_failure_first_error_evidence(self):
+        from gen import pipeline as gen_pipeline
+        self.tb.write_text(
+            "module counter_tb;\n"
+            "  assert property (@(posedge clk) 1);\nendmodule\n")
+        with mock.patch.object(gen_pipeline.shutil, "which",
+                               return_value="/usr/bin/iverilog"), \
+                mock.patch.object(
+                    gen_pipeline, "_run_tool",
+                    return_value=(1, "counter_tb.sv:2: syntax error")):
+            stage = gen_pipeline._tb_compile_stage(
+                self.root, self.spec, 10.0)
+        self.assertEqual(stage.status, "fail")
+        ev = stage.data["evidence"]
+        self.assertEqual(ev["construct"], "concurrent_assertion")
+        self.assertEqual(ev["line"], 2)
+        self.assertIn("syntax error", ev["first_error"])
+        self.assertNotIn("/", ev["file"])
+
+    def test_tool_abort_is_tool_crash_not_tb_verdict(self):
+        from gen import pipeline as gen_pipeline
+        for rc in (134, -6):
+            with mock.patch.object(gen_pipeline.shutil, "which",
+                                   return_value="/usr/bin/iverilog"), \
+                    mock.patch.object(gen_pipeline, "_run_tool",
+                                      return_value=(rc, "abort")):
+                stage = gen_pipeline._tb_compile_stage(
+                    self.root, self.spec, 10.0)
+            self.assertEqual(stage.status, "error", rc)
+            self.assertEqual(stage.data["evidence"]["type"],
+                             "tool_crash")
+
+    def test_missing_tb_skipped_and_missing_tool_error(self):
+        from gen import pipeline as gen_pipeline
+        self.tb.unlink()
+        stage = gen_pipeline._tb_compile_stage(
+            self.root, self.spec, 10.0)
+        self.assertEqual(stage.status, "skipped")
+        self.tb.write_text("module counter_tb; endmodule\n")
+        with mock.patch.object(gen_pipeline.shutil, "which",
+                               return_value=None):
+            stage = gen_pipeline._tb_compile_stage(
+                self.root, self.spec, 10.0)
+        self.assertEqual(stage.status, "error")
+        self.assertIn("not available", stage.detail)
+
+    @unittest.skipUnless(shutil.which("iverilog"),
+                         "iverilog required for real TB compile")
+    def test_fixture_tb_compiles_for_real(self):
+        from gen import pipeline as gen_pipeline
+        stage = gen_pipeline._tb_compile_stage(
+            self.root, self.spec, 30.0)
+        self.assertEqual(stage.status, "pass", stage.detail)
+
+
+class TbConstructBlacklistTest(unittest.TestCase):
+    """Scan blacklist: Icarus-12-rejected TB constructs are
+    deterministic evidence with alternatives; comments/strings
+    and ordinary function returns must not trip it."""
+
+    def hits(self, text):
+        from gen.pipeline import (_strip_comments_and_strings,
+                                  _tb_construct_hits)
+        code, _ = _strip_comments_and_strings(text)
+        return _tb_construct_hits(code, "m_tb.sv")
+
+    def test_each_construct_flagged_with_alternative(self):
+        text = (
+            "module m_tb;\n"
+            "  assert property (@(posedge clk) a);\n"
+            "  typedef struct { int x; } item_t;\n"
+            "  item_t q [$][$];\n"
+            "  logic [7:0] mem [4] = '{default: 8'd0};\n"
+            "  m_sva u_sva (.*);\n"
+            "  task automatic expect(input int v);\n"
+            "    if (v) return;\n"
+            "    while (1) begin break; end\n"
+            "  endtask\nendmodule\n")
+        constructs = {h["construct"] for h in self.hits(text)}
+        self.assertEqual(constructs, {
+            "concurrent_assertion", "struct_type", "nested_queue",
+            "array_default_init", "sva_instantiation",
+            "reserved_identifier", "task_return", "break"})
+        for hit in self.hits(text):
+            self.assertTrue(hit["alternative"])
+            self.assertGreaterEqual(hit["line"], 1)
+
+    def test_no_false_positives(self):
+        text = (
+            "// assert property struct queue break return expect\n"
+            "module m_tb;\n"
+            "  function automatic logic [7:0] next_val"
+            "(input logic [7:0] v);\n"
+            "    return v + 8'd1;\n"
+            "  endfunction\n"
+            "  logic [7:0] ref_mem [$];\n"
+            "  initial $error(\"break return struct\");\n"
+            "endmodule\n")
+        self.assertEqual(self.hits(text), [])
+
+    def test_scan_stage_carries_blacklist_evidence(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = make_root(Path(tmp))
+            tb = root / "gen" / "counter_v1" / "tb" / "counter_tb.sv"
+            tb.write_text(tb.read_text().replace(
+                "endmodule",
+                "  counter_sva u_sva (.*);\nendmodule"))
+            out = gen_gate(root, "counter_v1")
+            scan = [s for s in out["stages"]
+                    if s["stage"] == "scan"][0]
+            self.assertEqual(scan["status"], "fail", out)
+            hits = scan["data"]["evidence"]["hits"]
+            self.assertEqual(hits[0]["construct"],
+                             "sva_instantiation")
+            self.assertEqual(
+                out["classification"]["primary"]["failure_class"],
+                "scan:denied_construct")
+
+    def test_generation_rules_declare_tb_subset(self):
+        from gen import generation_rules
+        from gen.pipeline import load_spec as ls
+        with tempfile.TemporaryDirectory() as tmp:
+            root = make_root(Path(tmp))
+            text = generation_rules(ls(root, "counter_v1"))
+        self.assertIn("Icarus Verilog 12", text)
+        self.assertIn("must not instantiate the SVA", text)
+        self.assertIn("reserved words", text)

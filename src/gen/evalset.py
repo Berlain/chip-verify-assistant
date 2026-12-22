@@ -29,6 +29,7 @@ try:
 except ModuleNotFoundError:  # pragma: no cover - py<3.11 site fallback
     tomllib = None  # type: ignore[assignment]
 
+from .pipeline import SV_KEYWORDS as _SV_KEYWORDS
 from .pipeline import GenError, parse_spec_text
 
 MANIFEST_VERSION = 1
@@ -45,20 +46,6 @@ _IDENT_RE = re.compile(r"\b[a-zA-Z_][a-zA-Z0-9_]*\b")
 # leak the mutation campaign or the verdict machinery.
 _LEAK_WORDS = ("mutant", "mutation", "killable", "gold_tb", "gold rtl",
                "expected trajectory", "verdict_source")
-_SV_KEYWORDS = frozenset("""
-always always_comb always_ff assign begin bit break byte case casex
-casez clocking const continue default disable do else end endcase
-endfunction endgenerate endmodule endpackage endprogram endproperty
-endsequence endtask enum event expect export extends extern final for
-foreach forever fork forkjoin function generate genvar if import
-initial inout input inside int integer interface join join_any
-join_none local localparam logic longint modport module new null
-output package parameter posedge negedge priority program property
-protected pure rand randc ref reg return sequence shortint signed
-static string struct super tagged task this time timeunit timeprecision
-type typedef union unique until untyped use var virtual void wait
-while wire with within
-""".split())
 
 
 class EvalSetError(ValueError):
