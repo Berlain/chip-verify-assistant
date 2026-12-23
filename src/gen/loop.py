@@ -84,6 +84,11 @@ FAILURE_CLASSES: dict[str, dict[str, Any]] = {
     "tb_quality:compile_error": ("tb_quality", "tb_repair", ("gen/*/tb/*.sv", "gen/*/assert/*.sv"), False),
     "tb_quality:gold_false_positive": ("tb_quality", "tb_repair", ("gen/*/tb/*.sv", "gen/*/assert/*.sv"), False),
     "tb_quality:weak_kill": ("tb_quality", "tb_repair", ("gen/*/tb/*.sv", "gen/*/assert/*.sv"), False),
+    # No generated TB artifact at all (2026-12-23 static_pass
+    # routing fix): kill unmeasured, route tb_repair to generate
+    # the TB from scratch. Not OUTER_ADMITTED: a missing artifact
+    # is not a strategy error.
+    "tb_quality:missing": ("tb_quality", "tb_repair", ("gen/*/tb/*.sv", "gen/*/assert/*.sv"), False),
     "tb_quality:weak": ("tb_quality", "tb_repair", ("gen/*/tb/*.sv", "gen/*/assert/*.sv"), False),
     "tool:error": ("tool", "retry_or_stop", (), False),
     # Tool abort/crash (e.g. iverilog internal assertion, rc 134):
@@ -236,6 +241,12 @@ def _classify_stage(stage: Mapping[str, Any]) -> str | None:
             return "tb_quality:gold_false_positive"
         return "tb_quality:weak_kill"
     if name == "tb_compile":
+        data = stage.get("data") or {}
+        ev = data.get("evidence") if isinstance(data, Mapping) else None
+        if (isinstance(ev, Mapping)
+                and ev.get("type") == "tb_missing") \
+                or detail.startswith("tb_missing:"):
+            return "tb_quality:missing"
         if "tool_crash" in low:
             return "tool:crash"
         return "tool:error" if status == "error" else "sim:tb_compile"
@@ -500,7 +511,11 @@ def tb_repair_prompt(failure_class: str,
     gold_false_positive is told the baseline itself fails and
     gets the baseline ERROR lines verbatim (evidence
     ``baseline_errors``, see extract_baseline_errors);
-    tool:crash is not a model repair at all.
+    tool:crash is not a model repair at all;
+    tb_quality:missing generates the TB from scratch with the
+    generation-step TB specification (self-contained: an
+    incremental same-session prompt must not assume the session
+    remembers it).
     """
     evidence = evidence or {}
     subset = "\n".join(f"- {r}" for r in TB_SUBSET_RULES)
@@ -515,18 +530,42 @@ def tb_repair_prompt(failure_class: str,
             f"- {h.get('file')}:{h.get('line')} "
             f"{h.get('construct')}: {h.get('alternative')}"
             for h in hits if isinstance(h, Mapping))
+        context = str(evidence.get("source_context") or "").strip()[:800]
         return (
             "The generated testbench does not compile "
             f"(tb_compile:{construct}). Compiler first error:\n"
             f"{first}\n"
             + (f"Known subset violations:\n{hit_lines}\n"
                if hit_lines else "")
+            + (f"Source around the first error:\n{context}\n"
+               if context else "")
             + "Make the minimal change that makes the TB compile "
               "under the declared subset below. Do NOT strengthen "
               "checks, do NOT add coverage, do NOT lengthen the "
               "TB; preserving existing checks is required, adding "
               "new ones is forbidden this round.\n"
             f"TB subset (hard):\n{subset}\n")
+    if failure_class == "tb_quality:missing":
+        expected = (evidence.get("expected") or detail
+                    or "gen/<spec_id>/tb/<module>_tb.sv")
+        present = evidence.get("present") or []
+        present_line = (f"Artifacts present: {', '.join(present)}.\n"
+                        if present else "")
+        return (
+            "No generated testbench artifact exists yet; the "
+            "gate cannot compile or measure a TB that was never "
+            "written. Generate it from scratch.\n"
+            f"Write exactly one new file: {expected} "
+            "(self-checking testbench; top module is the file "
+            "basename without .sv, instantiates the DUT module "
+            "with default parameters, cycle-accurate reference "
+            "model from the spec, directed + randomized checks, "
+            "prints a line containing checks=<n> errors=<m> and "
+            "calls $finish; watchdog timeout).\n"
+            + present_line
+            + "Do not modify the RTL or SVA. Keep the TB within "
+              "the 600-line soft limit.\n"
+              f"TB subset (hard):\n{subset}\n")
     if failure_class == "tb_quality:gold_false_positive":
         baseline = evidence.get("baseline_errors") or detail
         if isinstance(baseline, (list, tuple)):

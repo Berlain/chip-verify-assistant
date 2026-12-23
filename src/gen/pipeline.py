@@ -947,7 +947,7 @@ def _tb_compile_evidence(out: str, tb: Path,
     construct = hits[0]["construct"] if hits else "syntax"
     if not hits and "Unknown module" in out:
         construct = "unknown_module"
-    return {"type": "tb_compile", "construct": construct,
+    evidence = {"type": "tb_compile", "construct": construct,
             "file": Path(m.group(1)).name if m else tb.name,
             "line": int(m.group(2)) if m else None,
             "message": (m.group(3).strip()[:300] if m
@@ -956,6 +956,23 @@ def _tb_compile_evidence(out: str, tb: Path,
             if out.strip() else "",
             "blacklist_hits": hits[:20],
             "tool": "iverilog -g2012 (RTL + generated TB)"}
+    # A bare "syntax error" with no blacklist hit gives the
+    # repair round no localization (crc B arm, 2026-12-23 A/B:
+    # first error unchanged after a full round). Attach the
+    # source lines around the error, bounded, basename only.
+    if construct == "syntax" and not hits and m:
+        try:
+            lines = tb.read_text(encoding="utf-8",
+                                 errors="replace").splitlines()
+        except OSError:
+            lines = []
+        ln = int(m.group(2))
+        lo, hi = max(1, ln - 2), min(len(lines), ln + 2)
+        if lines and lo <= hi:
+            evidence["source_context"] = "\n".join(
+                f"{tb.name}:{i}: {lines[i - 1][:160]}"
+                for i in range(lo, hi + 1))[:800]
+    return evidence
 
 
 def _tb_compile_stage(root: Path, spec: Spec,
@@ -973,9 +990,24 @@ def _tb_compile_stage(root: Path, spec: Spec,
     paths = artifact_paths(root, spec)
     tb = paths["tb"]
     if not tb.is_file():
-        return Stage("tb_compile", "skipped",
-                     "no generated TB artifact; tb_compile not "
-                     "applicable")
+        # Missing TB is a fail, not "not applicable" (2026-12-23
+        # static_pass routing fix): skipped terminated the gate
+        # chain before sim, _gate_record fell back to
+        # static_pass and classification returned None, so the
+        # repair prompt forbade writing the TB it needed.
+        expected = (f"gen/{spec.spec_id}/tb/"
+                    f"{spec.module}_tb.sv")
+        present = [f"gen/{spec.spec_id}/{kind}/"
+                   f"{path.name}"
+                   for kind, path in paths.items()
+                   if path.is_file()]
+        return Stage("tb_compile", "fail",
+                     f"tb_missing: expected {expected}",
+                     {"evidence": {
+                         "type": "tb_missing",
+                         "expected": expected,
+                         "present": present,
+                         "tool": "artifact presence check"}})
     if shutil.which("iverilog") is None:
         return Stage("tb_compile", "error", "iverilog not available")
     text = tb.read_text(encoding="utf-8", errors="replace")

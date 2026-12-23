@@ -70,6 +70,19 @@ class GateTest(unittest.TestCase):
         self.assertEqual(out["status"], "static_pass", out)
         self.assertFalse(out["counts_as_pass"])
 
+    def test_missing_tb_gate_fails_not_static_pass(self):
+        (self.root / "gen" / "counter_v1" / "tb"
+         / "counter_tb.sv").unlink()
+        out = gen_gate(self.root, "counter_v1")
+        self.assertEqual(out["status"], "fail", out)
+        self.assertFalse(out["counts_as_pass"])
+        primary = out["classification"]["primary"]
+        self.assertEqual(primary["failure_class"],
+                         "tb_quality:missing")
+        self.assertEqual(out["classification"]["route"],
+                         "tb_repair")
+        self.assertEqual(out["stages"][-1]["stage"], "tb_compile")
+
     def test_gold_verdict_passes_and_registers(self):
         out = gen_gate(self.root, "counter_v1",
                        verdict_source="gold_tb",
@@ -382,6 +395,25 @@ class TbCompileStageTest(unittest.TestCase):
         self.assertIn("syntax error", ev["first_error"])
         self.assertNotIn("/", ev["file"])
 
+    def test_syntax_error_evidence_carries_source_context(self):
+        from gen import pipeline as gen_pipeline
+        self.tb.write_text(
+            "module counter_tb;\n  logic clk;\n"
+            "  initial begin clk = ; end\n"
+            "  logic rst_n;\nendmodule\n")
+        with mock.patch.object(gen_pipeline.shutil, "which",
+                               return_value="/usr/bin/iverilog"), \
+                mock.patch.object(
+                    gen_pipeline, "_run_tool",
+                    return_value=(1, "counter_tb.sv:3: syntax error")):
+            stage = gen_pipeline._tb_compile_stage(
+                self.root, self.spec, 10.0)
+        ev = stage.data["evidence"]
+        self.assertEqual(ev["construct"], "syntax")
+        self.assertIn("counter_tb.sv:3:", ev["source_context"])
+        self.assertIn("clk = ;", ev["source_context"])
+        self.assertLessEqual(len(ev["source_context"]), 800)
+
     def test_tool_abort_is_tool_crash_not_tb_verdict(self):
         from gen import pipeline as gen_pipeline
         for rc in (134, -6):
@@ -395,12 +427,22 @@ class TbCompileStageTest(unittest.TestCase):
             self.assertEqual(stage.data["evidence"]["type"],
                              "tool_crash")
 
-    def test_missing_tb_skipped_and_missing_tool_error(self):
+    def test_missing_tb_fails_and_missing_tool_error(self):
+        # 2026-12-23: missing TB was "skipped", which terminated
+        # the gate as static_pass with failure_class None and a
+        # repair prompt that forbade writing the TB.
         from gen import pipeline as gen_pipeline
         self.tb.unlink()
         stage = gen_pipeline._tb_compile_stage(
             self.root, self.spec, 10.0)
-        self.assertEqual(stage.status, "skipped")
+        self.assertEqual(stage.status, "fail")
+        ev = stage.data["evidence"]
+        self.assertEqual(ev["type"], "tb_missing")
+        self.assertEqual(ev["expected"],
+                         "gen/counter_v1/tb/counter_tb.sv")
+        self.assertNotIn(str(self.root), stage.detail)
+        self.assertTrue(any(p.endswith("rtl/counter.sv")
+                            for p in ev["present"]))
         self.tb.write_text("module counter_tb; endmodule\n")
         with mock.patch.object(gen_pipeline.shutil, "which",
                                return_value=None):

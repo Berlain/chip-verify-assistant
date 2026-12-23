@@ -143,7 +143,15 @@
   激励周期计数（2026-12-22 补证据接线，此前 gold 修复轮
   拿不到 mismatch 明细、属盲修）。iverilog abort
   （信号退出/rc 134）单独记 `tool:crash`，不算模型/TB
-  失败，retry_or_stop。
+  失败，retry_or_stop。无生成 TB 产物记
+  `tb_quality:missing`（2026-12-23 static_pass 路由修复：
+  此前 tb_compile 返回 skipped、门禁链提前终止汇总为
+  static_pass、分类为 None，修复提示实际禁止补写 TB）——
+  tb_compile 阶段 fail + `tb_missing` 证据（expected 相对
+  路径 + 已存在产物），路由 tb_repair 从零生成 TB（提示
+  自带生成步 TB 规格）；缺 TB 的静态检查随之由 static_pass
+  变 fail。纯 syntax 首错且无黑名单命中时，证据附出错行
+  ±2 行源码（有界、basename）。
 - **失败分类**：canonical enum（whitelist/scan/interface/
   lint/synth/sim/tb_quality/tool/runtime/safety/spec 等），
   主失败类 + `all_diagnostics` 审计，逐类 fixture。
