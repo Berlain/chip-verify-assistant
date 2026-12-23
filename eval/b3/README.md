@@ -10,7 +10,9 @@
   （6 个单点变异体，评测侧）、`traceability.md`
   （规格语义项 ↔ 金 TB 检查点 + 未覆盖项）。
 - `preregistration.md`：运行协议、成本模型、抽查与签核
-  标准。正式评测（B3e）须另行批准，本目录不授权运行。
+  标准。正式评测（B3e）已跑；2026-12-20 在新 freeze digest
+  下重跑了 L2/L3。结果见 `docs/test-sets-and-methods.md`。
+  本目录是冻结题集，改题须另行预注册。
 - `report-template.md`：B3e 报告模板。
 - 校验与自检：`src/gen/evalset.py`（manifest 校验、泄漏
   检查、freeze_digest、金 pass/变异体被杀自检）。
