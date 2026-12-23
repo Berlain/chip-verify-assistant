@@ -38,6 +38,13 @@ from .envelope import (
     validate_receipt,
 )
 
+from .case_ledger import (
+    CaseLedger,
+    LedgerError,
+    case_errors,
+    ledger_errors,
+)
+
 from .strategy import (
     evaluate_gen_stop,
     select_evidence,
@@ -58,4 +65,6 @@ __all__ = ["classify_tb_quality", "tb_repair_prompt",
            "is_duplicate_receipt", "make_envelope", "make_receipt",
            "receipt_errors", "receipt_key", "receipt_summary",
            "render_receipt_summary", "repair_dispatch",
-           "repair_receipt", "validate_envelope", "validate_receipt"]
+           "repair_receipt", "validate_envelope", "validate_receipt",
+           "CaseLedger", "LedgerError", "case_errors",
+           "ledger_errors"]
