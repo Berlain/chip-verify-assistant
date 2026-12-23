@@ -57,6 +57,20 @@ from .review import (
     wall_clock_increment,
 )
 
+from .debug_agent import (
+    DebugError,
+    debug_dispatch,
+    debug_prompt,
+    debug_receipt,
+    evidence_ref_errors,
+    hypothesis_errors,
+    is_excluded_repeat,
+    normalize_hypothesis,
+    record_debug_outcome,
+    run_claim_checks,
+    validate_evidence_refs,
+)
+
 from .strategy import (
     evaluate_gen_stop,
     select_evidence,
@@ -82,4 +96,9 @@ __all__ = ["classify_tb_quality", "tb_repair_prompt",
            "ledger_errors", "ReviewError", "checklist_for",
            "file_review_disagreements", "finding_errors",
            "review_dispatch", "review_prompt", "review_receipt",
-           "validate_findings", "wall_clock_increment"]
+           "validate_findings", "wall_clock_increment",
+           "DebugError", "debug_dispatch", "debug_prompt",
+           "debug_receipt", "evidence_ref_errors",
+           "hypothesis_errors", "is_excluded_repeat",
+           "normalize_hypothesis", "record_debug_outcome",
+           "run_claim_checks", "validate_evidence_refs"]
