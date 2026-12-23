@@ -41,6 +41,11 @@ jobs:
           tests.test_gen_pipeline
           tests.test_gen_stepbudget
           tests.test_gen_strategy
+          tests.test_gen_envelope
+          tests.test_gen_case_ledger
+          tests.test_gen_review
+          tests.test_gen_debug_agent
+          tests.test_gen_concurrency
           tests.test_html_ingest
           tests.test_log_bucket
           tests.test_log_ingest

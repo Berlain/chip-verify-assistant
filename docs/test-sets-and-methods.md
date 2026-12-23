@@ -13,7 +13,7 @@
 | B3d 冻结题集 | 12 题三层 | 生成+调试端到端 | `eval/b3/` | 已冻结，B3e 已跑 |
 | B2 回归组 | 6 题 | 同协议回归对照 | 随 B3 协议 | B3e 同跑，分列 |
 | RTLRepairBench 抽样 | 20 题 | 外部对照 | 评测侧抽样 | 已跑，协议放宽 |
-| 单元/集成测试 | 27 模块 | CI 门禁 | `tests/` | CI 真跑 |
+| 单元/集成测试 | 32 模块 | CI 门禁 | `tests/` | CI 真跑 |
 
 ## 2. A2 注入 bug 题集（18 题）
 
@@ -312,7 +312,7 @@
   意见附报告，吸收范围由艾伦选定，不先行改结论。
 - **本地验证门槛**：提交前相关测试真跑 pass，仿真相关先
   sim_doctor 确认 Verilator/Icarus/cocotb available，工具缺失
-  先装齐。CI 门禁 27 模块 + MCP smoke 真跑。
+  先装齐。CI 门禁 32 模块 + MCP smoke 真跑。
 
 ## 8. 已知缺陷与教训
 
@@ -358,10 +358,12 @@
   async_fifo 约束区合规未审。
 - 云端 DashScope qwen 与现场 vLLM qwen 量化/采样/思考默认
   可能不同，云端数字不结转现场验收。
-- 多 agent M0/M1/M2 只验证了信封/收单 schema、data_class 派单
+- 多 agent M0/M1/M2/M3/M4 只验证了信封/收单 schema、data_class 派单
   拒绝、幂等、主会话摘要有界、case 台账双关闭路径/保留
-  规则/重启恢复与审查 advisory 派单/findings 校验/分诊
-  入队（脚本化 case）；真实子 agent 派单接线、审查 findings
-  质量与墙钟增量实测、
+  规则/重启恢复、审查 advisory 派单/findings 校验/分诊
+  入队、调试 agent 证据引用与假设校验，以及 KV 加权并发
+  令牌与排队（均为脚本化 case，零模型成本）；真实子 agent
+  派单接线、真实 TraceWeave/harness/MCP 接缝、harness/GPU
+  接线、现场总 KV 容量、审查 findings 质量与墙钟增量实测、
   真实收单分布下的台账沉入与主会话固定开销实测未跑，32K
   主会话目标仍是待验证量级，先只计量不设限。

@@ -10,7 +10,9 @@
 
 调试闭环在仓库里已经收口：能按固定预算取出带出处的材料，能跑登记过的仿真，能用自写小题检查排错流程，超出限额会停下来。细节见 [docs/debug-loop-design.md](docs/debug-loop-design.md)。
 
-设计生成这边：从规格生成 RTL、testbench 和断言的流程已经接通，生成失败后可以按规则进入修复。评测题目已经定稿。正式评测还没跑，需要另行批准。此前公开语料上的生成结果，只说明当时流程能跑，不能当成生成已经可靠。细节见 [docs/design-gen-design.md](docs/design-gen-design.md)、[docs/design-gen-b3-design.md](docs/design-gen-b3-design.md)。
+设计生成这边：从规格生成 RTL、testbench 和断言的流程已经接通，生成失败后可以按规则进入修复。冻结题集上的正式评测已经跑过；2026-12-20 又在更新后的题集校验值下，把较难的两组题重跑了一遍。这些是公开语料上的评测，一次通过仍然很少，不能当成生成已经可靠，也不能当成研发网现场验收。细节见 [docs/design-gen-design.md](docs/design-gen-design.md)、[docs/design-gen-b3-design.md](docs/design-gen-b3-design.md)、[docs/test-sets-and-methods.md](docs/test-sets-and-methods.md)。
+
+生成流程里还接上了多步协作：派单和收单、失败记录、审查意见、调试协助，以及按上下文占用排队。目前只在仓库里用预先写好的用例做过检查，没有调用模型，也没有接到真实的子任务派发和现场工具。这不能当成已经测过的能力。
 
 研发网现场还没做完：大模块离线验收、真实 VCS/Verdi 文本日志校准，以及 OpenTitan I2C 三题在本地 `qwen4-35b-A3B` 上重跑。部署与验收口径见 [docs/offline-deploy.md](docs/offline-deploy.md)。
 
@@ -33,6 +35,7 @@
 - [docs/debug-loop-design-appendix-vcs-traceweave.md](docs/debug-loop-design-appendix-vcs-traceweave.md)：VCS / Verdi / TraceWeave 接缝（尚未实现）
 - [docs/design-gen-design.md](docs/design-gen-design.md)：方向 B 设计生成
 - [docs/design-gen-b3-design.md](docs/design-gen-b3-design.md)：B3 生成加调试闭环
+- [docs/eval-pyramid-implementation.md](docs/eval-pyramid-implementation.md)：分级评测怎么落地
 
 ### 模块专题
 
@@ -41,12 +44,13 @@
 - [docs/pack-recall.md](docs/pack-recall.md)：打包缺口与分步取证
 - [docs/simrun.md](docs/simrun.md)：仿真运行器与注入 bug 题集摘要
 - [questions/README.md](questions/README.md)：调试闭环注入 bug 题集
-- [eval/b3/README.md](eval/b3/README.md)：B3 冻结评测题集（正式评测未跑）
+- [eval/b3/README.md](eval/b3/README.md)：B3 冻结评测题集
 - [docs/opensim.md](docs/opensim.md)：开源仿真原型（不替代线 A / C2 / VCS）
 
 ### 验收与计划
 
 - [docs/acceptance-i2c.md](docs/acceptance-i2c.md)：OpenTitan I2C 三题的历史打包记录
+- [docs/test-sets-and-methods.md](docs/test-sets-and-methods.md)：测试集、跑法和已有结果
 - [docs/dev-plan.md](docs/dev-plan.md)：后续计划与现场待办
 
 ## License
