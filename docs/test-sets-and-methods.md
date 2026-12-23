@@ -245,6 +245,27 @@
   优先级仅设计声明、queue_wait 已计量），验证见
   `tests/test_gen_review.py`（脚本化派单/findings，零模型
   成本，不测审查质量与成功率）。
+- **多 agent 编排 M3 调试 agent 与 TraceWeave 证据引用**
+  （`src/gen/debug_agent.py`，schema_version=1）：TraceWeave
+  只经编排层代理，模型不直调 raw 工具、不见原始返回；跨
+  接缝的只有证据引用（evidence_id + 有界摘要 + 信号路径/
+  时间窗/波形标识/源码 path:line，摘要总量有声明预算、
+  截断必须标记且保留信号+时间窗引用可再查，raw 载荷字段
+  与绝对路径被确定性拒绝）。调试派单只对 open case、debug
+  档只读，携带台账已排除假设与已尝试动作并明文禁止重复
+  探索；返回假设必须引用已派单 evidence_id，与已排除假设
+  归一化文本匹配（相等或包含）即标记 repeat 并计数，不作
+  语义判定。假设是主张不是结论：逐条 claim_check（引用
+  path:line 对索引核查，只标记不阻断、不证明为真），通过
+  率 = ok/checked 可测，无引用/无索引为 unchecked 不进分母，
+  无已核查项时通过率为 None 不编造。调试收单不带
+  verdict_refs 与 failure_class，结构上不关 case、不改
+  分类；新排除假设、证据引用与尝试动作回写 M1 台账，下一
+  轮派单自动携带。**判定口径不变**；M3 不含真实
+  TraceWeave/harness/MCP 接线（代理产生证据引用是现场集成）
+  与并发令牌/排队优先级（M4），验证见
+  `tests/test_gen_debug_agent.py`（脚本化派单/假设，零模型
+  成本，不测调试质量与成功率）。
 
 ## 7. 评测协议纪律
 
