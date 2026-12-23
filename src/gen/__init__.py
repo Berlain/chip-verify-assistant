@@ -71,6 +71,15 @@ from .debug_agent import (
     validate_evidence_refs,
 )
 
+from .concurrency import (
+    CAPACITY_PRESETS,
+    ROLE_PRIORITY,
+    ConcurrencyError,
+    TokenScheduler,
+    capacity_errors,
+    task_weight,
+)
+
 from .strategy import (
     evaluate_gen_stop,
     select_evidence,
