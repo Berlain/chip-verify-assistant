@@ -31,6 +31,8 @@ FIXTURES = [
     ("synth", "latch inferred", "synth:fail"),
     ("sim", "simrun verdict fail", "sim:behavior"),
     ("tb_compile", "syntax error", "sim:tb_compile"),
+    ("tb_compile", "tb_missing: expected gen/m_v1/tb/m_tb.sv",
+     "tb_quality:missing"),
     ("tb_quality", "killed 2/6", "tb_quality:weak_kill"),
     ("tb_quality", "generated tb compile_error vs gold",
      "tb_quality:compile_error"),
@@ -56,7 +58,8 @@ class ClassifyTest(unittest.TestCase):
         self.assertEqual(FAILURE_CLASSES["tb_quality:weak"][0], "tb_quality")
         for label in ("tb_quality:compile_error",
                       "tb_quality:gold_false_positive",
-                      "tb_quality:weak_kill"):
+                      "tb_quality:weak_kill",
+                      "tb_quality:missing"):
             self.assertEqual(FAILURE_CLASSES[label][0], "tb_quality")
 
     def test_primary_earliest_and_all_diagnostics(self):
@@ -309,3 +312,41 @@ class TbRepairRoutingTest(unittest.TestCase):
         self.assertEqual(got["route"], "tb_repair")
         self.assertEqual(
             got["primary"]["stage_evidence"]["construct"], "break")
+
+    def test_tb_missing_classification_prompt_and_scope(self):
+        from gen.loop import tb_repair_prompt
+        rec = {"stages": [{
+            "stage": "tb_compile", "status": "fail",
+            "detail": "tb_missing: expected gen/m_v1/tb/m_tb.sv",
+            "data": {"evidence": {
+                "type": "tb_missing",
+                "expected": "gen/m_v1/tb/m_tb.sv",
+                "present": ["gen/m_v1/rtl/m.sv"]}}}]}
+        got = classify_gate(rec)
+        self.assertEqual(got["primary"]["failure_class"],
+                         "tb_quality:missing")
+        self.assertEqual(got["route"], "tb_repair")
+        self.assertEqual(got["allowed_globs"],
+                         ["gen/*/tb/*.sv", "gen/*/assert/*.sv"])
+        again = classify_gate(rec)
+        self.assertEqual(got["primary"]["signature"],
+                         again["primary"]["signature"])
+        prompt = tb_repair_prompt(
+            "tb_quality:missing",
+            rec["stages"][0]["data"]["evidence"])
+        for token in ("gen/m_v1/tb/m_tb.sv", "checks=<n>",
+                       "errors=<m>", "$finish", "watchdog",
+                       "default parameters", "reference",
+                       "Do not modify the RTL"):
+            self.assertIn(token, prompt)
+        self.assertNotIn("Strengthen checks", prompt)
+        self.assertTrue(repair_allowed(
+            "tb_quality:missing", "gen/m_v1/tb/m_tb.sv"))
+        self.assertFalse(repair_allowed(
+            "tb_quality:missing", "gen/m_v1/rtl/m.sv"))
+        compile_prompt = tb_repair_prompt(
+            "sim:tb_compile",
+            {"first_error": "m_tb.sv:3: syntax error",
+             "construct": "syntax",
+             "source_context": "m_tb.sv:3: clk = ;"})
+        self.assertIn("m_tb.sv:3: clk = ;", compile_prompt)
