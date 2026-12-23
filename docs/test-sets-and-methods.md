@@ -188,6 +188,22 @@
 - **正式与诊断口径**：正式分数只认预注册协议全程结果；诊断
   直跑（绕门禁、只重跑判定等）只作失败分类与分布证据，
   不改判、不报成功率。报告必须声明口径。
+- **多 agent 编排 M0 信封/收单**（`src/gen/envelope.py`，
+  schema_version=1）：派单信封（task_id/attempt 幂等键、
+  role、data_class 默认 local_only、write_scope、inputs 引用、
+  budget 分档、stop 条件）与收单证据（execution_status 一等
+  状态、artifacts 相对路径+内容哈希、verdict_refs、
+  failure_class、metering）由确定性代码校验，不合格记录带
+  结构化错误被拒；非 public_corpus 任务派往云端执行器在
+  派单校验处拒绝。修复轮经 `repair_dispatch` 薄层派单：
+  提示仍是 `tb_repair_prompt` 原文、write_scope 取失败类
+  既有 globs、证据只带引用。**判定口径不变**：收单只引用
+  判定记录，failure_class 仍取 canonical enum，门禁仍是
+  唯一判定 owner；M0 不含 case 台账（M1）、审查/调试
+  agent（M2/M3）与并发令牌（M4）。主会话只累积有界收单
+  摘要投影（`receipt_summary`），脚本化必失败压力与预算
+  实测见 `tests/test_gen_envelope.py`；该压力是零模型成本
+  的接线/有界性验证，不测收敛与成功率。
 
 ## 7. 评测协议纪律
 
@@ -257,3 +273,7 @@
   async_fifo 约束区合规未审。
 - 云端 DashScope qwen 与现场 vLLM qwen 量化/采样/思考默认
   可能不同，云端数字不结转现场验收。
+- 多 agent M0 只验证了信封/收单 schema、data_class 派单
+  拒绝、幂等与主会话摘要有界（脚本化必失败 case）；真实
+  子 agent 派单、台账沉入与主会话固定开销实测未跑，32K
+  主会话目标仍是待验证量级，先只计量不设限。

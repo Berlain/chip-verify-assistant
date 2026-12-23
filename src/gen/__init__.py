@@ -17,6 +17,27 @@ from .loop import (classify_tb_quality,
                    remap_historical_tb_quality,
                    tb_repair_prompt)
 
+from .envelope import (
+    EnvelopeError,
+    attempt_key,
+    dedupe_receipts,
+    envelope_errors,
+    estimate_tokens_chars4,
+    find_duplicate_receipt,
+    find_idempotency_conflict,
+    is_duplicate_receipt,
+    make_envelope,
+    make_receipt,
+    receipt_errors,
+    receipt_key,
+    receipt_summary,
+    render_receipt_summary,
+    repair_dispatch,
+    repair_receipt,
+    validate_envelope,
+    validate_receipt,
+)
+
 from .strategy import (
     evaluate_gen_stop,
     select_evidence,
@@ -30,4 +51,11 @@ __all__ = ["classify_tb_quality", "tb_repair_prompt",
            "deterministic_interface_repair",
            "normalize_artifacts", "load_spec", "parse_spec_text",
            "evaluate_gen_stop", "select_evidence",
-           "validate_outer_replan", "validate_strategy_sketch"]
+           "validate_outer_replan", "validate_strategy_sketch",
+           "EnvelopeError", "attempt_key", "dedupe_receipts",
+           "envelope_errors", "estimate_tokens_chars4",
+           "find_duplicate_receipt", "find_idempotency_conflict",
+           "is_duplicate_receipt", "make_envelope", "make_receipt",
+           "receipt_errors", "receipt_key", "receipt_summary",
+           "render_receipt_summary", "repair_dispatch",
+           "repair_receipt", "validate_envelope", "validate_receipt"]
