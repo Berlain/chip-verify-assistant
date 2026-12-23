@@ -227,6 +227,24 @@
   （M2/M3）与并发令牌（M4），验证见
   `tests/test_gen_case_ledger.py`（脚本化 case，零模型
   成本，不测收敛与成功率）。
+- **多 agent 编排 M2 审查 agent advisory**（`src/gen/review.py`，
+  schema_version=1）：审查只在门禁通过后（`gate_passed`，
+  通用检查清单子集）或诊断含糊时（`ambiguous_diagnosis`，
+  按失败类 parent 选检查清单子集）派单，locate 档、
+  write_scope 为空只读、文件范围有界（≤8，禁止读全部
+  RTL）；terminal 与 tool/runtime 类不派审查。findings 必须
+  带范围内 file/line 证据与已派单的 checklist_id，severity
+  仅 info/minor/major 分诊提示；score/PASS/FAIL/verdict 字段
+  被确定性拒绝，审查收单不带 verdict_refs 与 failure_class，
+  结构上不参与成功判定、不关 case、不改分类。major
+  findings 对照门禁判定引用进 M1 台账待分诊队列，判定照旧
+  以门禁为准。墙钟增量可测：metering 随收单记录，
+  `wall_clock_increment` 对声明基线报增量与占比，无基线不
+  编造占比。**判定口径不变**；M2 不含调试 agent/TraceWeave
+  接线（M3）与并发令牌/排队优先级强制（M4，审查最低
+  优先级仅设计声明、queue_wait 已计量），验证见
+  `tests/test_gen_review.py`（脚本化派单/findings，零模型
+  成本，不测审查质量与成功率）。
 
 ## 7. 评测协议纪律
 
@@ -296,8 +314,10 @@
   async_fifo 约束区合规未审。
 - 云端 DashScope qwen 与现场 vLLM qwen 量化/采样/思考默认
   可能不同，云端数字不结转现场验收。
-- 多 agent M0/M1 只验证了信封/收单 schema、data_class 派单
-  拒绝、幂等、主会话摘要有界与 case 台账双关闭路径/保留
-  规则/重启恢复（脚本化 case）；真实子 agent 派单接线、
+- 多 agent M0/M1/M2 只验证了信封/收单 schema、data_class 派单
+  拒绝、幂等、主会话摘要有界、case 台账双关闭路径/保留
+  规则/重启恢复与审查 advisory 派单/findings 校验/分诊
+  入队（脚本化 case）；真实子 agent 派单接线、审查 findings
+  质量与墙钟增量实测、
   真实收单分布下的台账沉入与主会话固定开销实测未跑，32K
   主会话目标仍是待验证量级，先只计量不设限。
