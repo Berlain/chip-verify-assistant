@@ -204,6 +204,29 @@
   摘要投影（`receipt_summary`），脚本化必失败压力与预算
   实测见 `tests/test_gen_envelope.py`；该压力是零模型成本
   的接线/有界性验证，不测收敛与成功率。
+- **多 agent 编排 M1 case 台账**（`src/gen/case_ledger.py`，
+  schema_version=1）：每个失败 case 一条台账记录（失败类、
+  证据引用、已尝试动作、已排除假设、判定项 owner 登记、
+  append-only 审计日志），失败 case 保持 open，关闭只有双
+  路径——`resolved_by_gate` 必须带非空门禁 verdict_refs 且
+  由确定性门禁/编排 actor 记录，`waived_by_human` 必须带
+  完整 waiver 记录（批准人/理由/适用范围/到期或复验条件）
+  且 actor 必须是批准人本人；模型/子 agent 发起 waiver、
+  关闭 case、改判定项 owner 一律被确定性代码拒绝（负向
+  测试覆盖），owner 变更仅人工且追加审计。advisory 与门禁
+  判定不一致进待分诊队列（处置状态 + 升级标记，模型不能
+  自行处置）；同签名失败跨 open case 重复给出编排缺陷
+  信号。保留规则机制化：每 case 只留最新收单，主会话视图
+  只投影其有界摘要（`receipt_summary`）、open 摘要列表有界、
+  resolved/waived 沉入不进活跃视图；主会话 32K 仍只计量
+  不设限（`budget_metering` 报活跃 case 数与摘要 token
+  估计，chars/4 口径）。台账 JSON 持久化带加载校验，重启
+  凭台账恢复，不靠对话记忆。**判定口径不变**：台账只引用
+  判定记录、不产生判定，failure_class 仍取 canonical
+  enum，门禁仍是默认判定 owner；M1 不含审查/调试 agent
+  （M2/M3）与并发令牌（M4），验证见
+  `tests/test_gen_case_ledger.py`（脚本化 case，零模型
+  成本，不测收敛与成功率）。
 
 ## 7. 评测协议纪律
 
@@ -273,7 +296,8 @@
   async_fifo 约束区合规未审。
 - 云端 DashScope qwen 与现场 vLLM qwen 量化/采样/思考默认
   可能不同，云端数字不结转现场验收。
-- 多 agent M0 只验证了信封/收单 schema、data_class 派单
-  拒绝、幂等与主会话摘要有界（脚本化必失败 case）；真实
-  子 agent 派单、台账沉入与主会话固定开销实测未跑，32K
+- 多 agent M0/M1 只验证了信封/收单 schema、data_class 派单
+  拒绝、幂等、主会话摘要有界与 case 台账双关闭路径/保留
+  规则/重启恢复（脚本化 case）；真实子 agent 派单接线、
+  真实收单分布下的台账沉入与主会话固定开销实测未跑，32K
   主会话目标仍是待验证量级，先只计量不设限。
