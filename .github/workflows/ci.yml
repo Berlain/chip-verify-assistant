@@ -46,6 +46,12 @@ jobs:
           tests.test_gen_review
           tests.test_gen_debug_agent
           tests.test_gen_concurrency
+          tests.test_gen_persistent_a0
+          tests.test_gen_persistent_a1
+          tests.test_gen_persistent_a2
+          tests.test_gen_persistent_b
+          tests.test_gen_persistent_c1
+          tests.test_gen_persistent_c2
           tests.test_html_ingest
           tests.test_log_bucket
           tests.test_log_ingest

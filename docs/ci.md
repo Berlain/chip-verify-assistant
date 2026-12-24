@@ -20,9 +20,9 @@
 - 打包与记忆：`test_acceptance_pack_dir`、`test_accounting`、`test_budget_config`、`test_budget_tiers`、`test_html_ingest`、`test_log_bucket`、`test_log_ingest`、`test_mcp_budget_tiers`、`test_pack_export`、`test_pack_gaps`、`test_stem_and_nack`、`test_stepwise_pack`、`test_task_state`
 - 接线：`test_dsh_ndjson_bridge`、`test_failure_class`
 - 仿真与题集：`test_opensim`、`test_opensim_autotb_general`、`test_opensim_guards`、`test_opensim_loop`、`test_simrun`、`test_patchstack`、`test_question_set`
-- 设计生成：`test_gen_pipeline`、`test_gen_loop`、`test_gen_strategy`、`test_gen_stepbudget`、`test_gen_evalset`、`test_gen_envelope`、`test_gen_case_ledger`、`test_gen_review`、`test_gen_debug_agent`、`test_gen_concurrency`
+- 设计生成：`test_gen_pipeline`、`test_gen_loop`、`test_gen_strategy`、`test_gen_stepbudget`、`test_gen_evalset`、`test_gen_envelope`、`test_gen_case_ledger`、`test_gen_review`、`test_gen_debug_agent`、`test_gen_concurrency`、`test_gen_persistent_a0`、`test_gen_persistent_a1`、`test_gen_persistent_a2`、`test_gen_persistent_b`、`test_gen_persistent_c1`、`test_gen_persistent_c2`
 
-当前共 32 个测试模块。
+当前共 38 个测试模块。
 
 `tests.test_gen_pipeline` 的门禁用例在缺少 Yosys / Verilator / Icarus 时会 skip。CI 安装这些工具，避免把门禁链 skip 掉。MCP smoke 里的 `gen_gate` 在工具齐全时应得到 `static_pass`；工具缺失时 smoke 仍接受 `error`，所以本地缺 Yosys 时 smoke 可能仍显示通过，门禁链其实没跑。
 
@@ -52,7 +52,10 @@ PYTHONPATH=src python3 -m unittest \
   tests.test_gen_strategy tests.test_gen_stepbudget \
   tests.test_gen_evalset tests.test_gen_envelope \
   tests.test_gen_case_ledger tests.test_gen_review \
-  tests.test_gen_debug_agent tests.test_gen_concurrency -v
+  tests.test_gen_debug_agent tests.test_gen_concurrency \
+  tests.test_gen_persistent_a0 tests.test_gen_persistent_a1 \
+  tests.test_gen_persistent_a2 tests.test_gen_persistent_b \
+  tests.test_gen_persistent_c1 tests.test_gen_persistent_c2 -v
 ```
 
 未在本地跑通的改动不要提交。CI 通过不能代替研发网上的离线验收。
