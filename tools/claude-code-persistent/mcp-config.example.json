@@ -1,0 +1,17 @@
+{
+  "_comment": "Shape example only; run_persistent.py generates the real mcp-config.json with absolute paths per run. Replace <REPO>/<RUN_DIR>/<WS> if wiring by hand.",
+  "mcpServers": {
+    "verif-assistant": {
+      "type": "stdio",
+      "command": "python3",
+      "args": ["<REPO>/tools/claude-code-persistent/mcp_bridge.py"],
+      "env": {
+        "VERIF_ROOT": "<RUN_DIR>/eval-root",
+        "PERSISTENT_A2A": "0",
+        "PERSISTENT_WS_GEN": "<WS>/gen",
+        "PYTHONPATH": "<RUN_DIR>/eval-root/src",
+        "PATH": "<EDA_BIN>:<YOUR_PATH>"
+      }
+    }
+  }
+}
