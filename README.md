@@ -1,10 +1,31 @@
 # chip-verify-assistant
 
+[English](README.en.md)
+
+[![License](https://img.shields.io/badge/License-Apache_2.0-blue.svg)](LICENSE)
+
 面向本地模型 `qwen4-35b-A3B` 的芯片验证助手。
 
-研发网离线。本地小模型一次塞不下全量规格、RTL、testbench 和失败日志，答案又必须能对上出处，不能编造。本仓库用分层检索和验证记忆，把材料压进固定预算，每条都带路径和行号。方向 A 在此之上加了仿真判定、任务状态和限停。方向 B 在做规格到 RTL / TB / 断言的生成，以及生成失败后的调试闭环。
+## 概述
+
+研发网离线。本地小模型一次塞不下全量规格、RTL、testbench 和失败日志，答案又必须能对上出处，不能编造。
+
+本仓库用分层检索和验证记忆，把材料压进固定预算，每条都带路径和行号。方向 A 在此之上加了仿真判定、任务状态和限停。方向 B 在做规格到 RTL / TB / 断言的生成，以及生成失败后的调试闭环。
 
 运行时只指向本地模型。索引、打包、验证记忆和 MCP 工具都在本机完成，不访问外网，不做云端 embedding。云端只用公开语料做接线和基线，结论不替代研发网离线验收。历史 `qwen3.8-27b` 结果不得结转为本地 `qwen4-35b-A3B` 的通过。
+
+## 功能
+
+- 按固定预算检索并打包规格、RTL、testbench 和失败日志，每条材料带路径和行号。
+- 用验证记忆保存可再次取出的失败记录。
+- 调试闭环：仿真判定、任务状态和限停。
+- 设计生成：从规格生成 RTL、testbench 和断言，失败后按规则进入修复。
+
+完成情况和未验证项见下方「当前进度」。
+
+## 上手
+
+仓库样例上的 CLI 命令见 [docs/cli-quickstart.md](docs/cli-quickstart.md)。离线部署与分层验收见 [docs/offline-deploy.md](docs/offline-deploy.md)。公司真实项目的使用说明见 [docs/usage-guide.md](docs/usage-guide.md)。
 
 ## 当前进度
 
