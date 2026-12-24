@@ -55,4 +55,4 @@
 
 ## License
 
-Apache License 2.0，全文见 [LICENSE](LICENSE)。第三方内容归属见 [NOTICE](NOTICE)。
+MIT License，全文见 [LICENSE](LICENSE)。第三方内容归属见 [NOTICE](NOTICE)。
