@@ -2,7 +2,7 @@
 
 [English](README.en.md)
 
-[![License](https://img.shields.io/badge/License-Apache_2.0-blue.svg)](LICENSE)
+[![License](https://img.shields.io/badge/License-MIT-blue.svg)](LICENSE)
 
 面向本地模型 `qwen4-35b-A3B` 的芯片验证助手。
 

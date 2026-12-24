@@ -2,7 +2,7 @@
 
 [中文](README.md)
 
-[![License](https://img.shields.io/badge/License-Apache_2.0-blue.svg)](LICENSE)
+[![License](https://img.shields.io/badge/License-MIT-blue.svg)](LICENSE)
 
 A chip verification assistant for the local model `qwen4-35b-A3B`.
 
@@ -73,4 +73,4 @@ On-site work on the R&D network is not finished: offline deploy, and official 4.
 
 ## License
 
-Apache License 2.0. Full text: [LICENSE](LICENSE). Third-party attribution: [NOTICE](NOTICE).
+MIT License. Full text: [LICENSE](LICENSE). Third-party attribution: [NOTICE](NOTICE).
