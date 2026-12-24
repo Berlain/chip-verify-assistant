@@ -1,0 +1,6 @@
+work/
+probe/
+progress.log
+probe-result*.json
+results-*.json
+__pycache__/
