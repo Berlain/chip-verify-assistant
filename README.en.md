@@ -14,15 +14,6 @@ This repository uses layered retrieval and verification memory to pack materials
 
 The runtime points only at the local model. Indexing, packing, verification memory, and MCP tools all run on the local machine, with no internet access and no cloud embeddings. The cloud is used only for wiring and baselines on public corpora; those conclusions do not replace offline acceptance on the R&D network. Historical `qwen3.8-27b` results must not be carried over as a pass for local `qwen4-35b-A3B`.
 
-## Features
-
-- Retrieve and pack specs, RTL, testbench, and failure logs into a fixed budget, with a path and line number on every item.
-- Keep failure records in verification memory so they can be retrieved again.
-- Debug loop: simulation verdicts, task state, and stop limits.
-- Design generation: generate RTL, testbench, and assertions from specs, and enter repair by rule after a failure.
-
-See Current progress below for what is finished and what is still unverified.
-
 ## Getting started
 
 CLI commands on the repository samples: [docs/cli-quickstart.md](docs/cli-quickstart.md). Offline deploy and layered acceptance: [docs/offline-deploy.md](docs/offline-deploy.md). Usage on a real company project: [docs/usage-guide.md](docs/usage-guide.md).
