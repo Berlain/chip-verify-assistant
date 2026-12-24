@@ -14,7 +14,9 @@
 
 生成流程里还接上了多步协作：派单和收单、失败记录、审查意见、调试协助，以及按上下文占用排队。目前只在仓库里用预先写好的用例做过检查，没有调用模型，也没有接到真实的子任务派发和现场工具。这不能当成已经测过的能力。
 
-研发网现场还没做完：大模块离线验收、真实 VCS/Verdi 文本日志校准，以及 OpenTitan I2C 三题在本地 `qwen4-35b-A3B` 上重跑。部署与验收口径见 [docs/offline-deploy.md](docs/offline-deploy.md)。
+持久会话这边：仓库里已经加上生成任务用的确定性约束，以及一份本地 Claude Code 运行环境。约束默认关闭，或者只记录、不拦截。仓库检查只用预先写好的用例，没有调用模型。消融和形态对照的正式跑还没开始。真实的 harness、MCP 和 GPU 派单接线还没验证。这不能当成已经测过的能力，也不能当成研发网现场验收。细节见 [docs/persistent-session-formal-run-test-plan.md](docs/persistent-session-formal-run-test-plan.md)、[docs/persistent-session-a0-ablation-preregistration.md](docs/persistent-session-a0-ablation-preregistration.md)、[docs/persistent-session-c2-form-compare-preregistration.md](docs/persistent-session-c2-form-compare-preregistration.md)、[tools/claude-code-persistent/README.md](tools/claude-code-persistent/README.md)。
+
+研发网现场还没做完：离线部署，以及公司模块上的正式 4.2；真实 VCS/Verdi 文本日志上的 C2 校准；OpenTitan I2C 三题（4.1）在本地 `qwen4-35b-A3B` 上重跑。部署与验收口径见 [docs/offline-deploy.md](docs/offline-deploy.md)。
 
 ## 文档
 
@@ -25,6 +27,7 @@
 - [docs/offline-deploy.md](docs/offline-deploy.md)：离线部署与分层验收
 - [docs/dsh-deploy.md](docs/dsh-deploy.md)：DeepSeek Harness 安装与 MCP 接线
 - [docs/mcp.md](docs/mcp.md)：MCP 服务、工具列表和注意事项
+- [tools/claude-code-persistent/README.md](tools/claude-code-persistent/README.md)：本地 Claude Code 持久会话运行说明
 - [docs/ci.md](docs/ci.md)：CI 依赖、测试列表和本地验证
 - [.agents/skills/verif-assistant/SKILL.md](.agents/skills/verif-assistant/SKILL.md)：给模型的打包与作答纪律
 
@@ -51,6 +54,9 @@
 
 - [docs/acceptance-i2c.md](docs/acceptance-i2c.md)：OpenTitan I2C 三题的历史打包记录
 - [docs/test-sets-and-methods.md](docs/test-sets-and-methods.md)：测试集、跑法和已有结果
+- [docs/persistent-session-formal-run-test-plan.md](docs/persistent-session-formal-run-test-plan.md)：持久会话正式跑计划（尚未开跑）
+- [docs/persistent-session-a0-ablation-preregistration.md](docs/persistent-session-a0-ablation-preregistration.md)：持久会话消融预注册
+- [docs/persistent-session-c2-form-compare-preregistration.md](docs/persistent-session-c2-form-compare-preregistration.md)：持久会话形态对照预注册
 - [docs/dev-plan.md](docs/dev-plan.md)：后续计划与现场待办
 
 ## License
