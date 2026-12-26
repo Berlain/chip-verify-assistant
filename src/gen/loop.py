@@ -90,6 +90,14 @@ FAILURE_CLASSES: dict[str, dict[str, Any]] = {
     # is not a strategy error.
     "tb_quality:missing": ("tb_quality", "tb_repair", ("gen/*/tb/*.sv", "gen/*/assert/*.sv"), False),
     "tb_quality:weak": ("tb_quality", "tb_repair", ("gen/*/tb/*.sv", "gen/*/assert/*.sv"), False),
+    # Formal evidence F1 (design 4.2): reproduced counterexamples
+    # only; classification is orchestration-side deterministic.
+    # checker/env repair opens the assert glob only -- fixing the
+    # checker must not become a licence to rewrite the TB.
+    "formal:rtl_suspect": ("formal", "inner", ("gen/*/rtl/*.sv",), False),
+    "formal:checker_suspect": ("formal", "tb_repair", ("gen/*/assert/*.sv",), False),
+    "formal:env_assumption": ("formal", "tb_repair", ("gen/*/assert/*.sv",), False),
+    "formal:unknown": ("formal", "retry_or_stop", (), False),
     "tool:error": ("tool", "retry_or_stop", (), False),
     # Tool abort/crash (e.g. iverilog internal assertion, rc 134):
     # a tool defect, never a model/TB verdict; retry_or_stop only.
@@ -102,7 +110,9 @@ FAILURE_CLASSES: dict[str, dict[str, Any]] = {
     "safety:gold_mutation": ("safety", "stop_safety", (), True),
 }
 GATE_ORDER = ("whitelist", "scan", "interface", "lint", "synth",
-              "tb_compile", "sim")
+              # formal: F0 observe classifies to no diagnostic;
+              # F1 evidence expands per-assertion diagnostics.
+              "formal", "tb_compile", "sim")
 OUTER_ADMITTED = frozenset({"sim:behavior", "synth:fail",
                             "interface:mismatch", "lint:width",
                             "scan:denied_construct"})
@@ -289,6 +299,35 @@ def classify_gate(record: Mapping[str, Any]) -> dict[str, Any]:
     """M1: primary = earliest gate-order failure; all kept for audit."""
     diags = []
     for stage in record.get("stages") or []:
+        if stage.get("stage") == "formal" \
+                and stage.get("status") == "evidence":
+            # F1: one diagnostic per reproduced counterexample;
+            # observe mode never reaches here, so F0 records and
+            # every pre-existing class keep their verdicts.
+            data = stage.get("data") or {}
+            for fd in data.get("formal_diagnostics") or []:
+                cls = fd.get("failure_class")
+                if cls not in FAILURE_CLASSES:
+                    continue
+                detail = str(fd.get("evidence_summary") or "")
+                diags.append({
+                    "failure_class": cls, "stage": "formal",
+                    "assertion_id": fd.get("assertion_id"),
+                    "classification": fd.get("classification"),
+                    "signature": canonical_signature(
+                        cls, "formal",
+                        str(fd.get("assertion_id") or "-")),
+                    "stage_evidence": {
+                        "type": "formal_counterexample",
+                        "assertion_id": fd.get("assertion_id"),
+                        "classification": fd.get("classification"),
+                        "classification_basis":
+                            fd.get("classification_basis"),
+                        "trace_ref": fd.get("trace_ref"),
+                        "replay": fd.get("replay")},
+                    "evidence": evidence_package(
+                        cls, "formal", detail, localized=True)})
+            continue
         cls = _classify_stage(stage)
         if cls:
             detail = str(stage.get("detail") or "")
@@ -605,6 +644,46 @@ def tb_repair_prompt(failure_class: str,
         "check outputs every cycle where the spec defines them, "
         "and keep the TB compiling under the declared subset.\n"
         f"TB subset (hard):\n{subset}\n")
+
+
+def formal_repair_prompt(failure_class: str,
+                         evidence: Mapping[str, Any] | None = None,
+                         *, detail: str = "") -> str:
+    """Label-routed formal-counterexample repair instruction (F1).
+
+    The classification is orchestration-side; the prompt states
+    the allowed repair surface and the weakening audit so a
+    checker fix cannot quietly become assertion weakening."""
+    evidence = evidence or {}
+    summary = str(evidence.get("evidence_summary") or detail or "")
+    head = ("A formal counterexample was found and reproduced in "
+            "simulation replay.\n" + (summary + "\n" if summary
+                                      else ""))
+    if failure_class == "formal:rtl_suspect":
+        return (head + "Classification: rtl_suspect. Fix the RTL "
+                "so the assertion holds; do not modify the SVA "
+                "checker or the TB.\n")
+    if failure_class == "formal:checker_suspect":
+        return (head + "Classification: checker_suspect. Fix the "
+                "checker timing alignment only ($past alignment "
+                "for registered-output edges, completion-cycle "
+                "exemption for hold assertions). Deleting the "
+                "assertion, making the consequent constant-true, "
+                "narrowing the antecedent, adding an assume, or "
+                "escaping into an unsupported construct is "
+                "detected by the weakening audit and rejects the "
+                "round. Do not modify the RTL or TB.\n")
+    if failure_class == "formal:env_assumption":
+        return (head + "Classification: env_assumption_missing. "
+                "This assertion constrains DUT inputs: it is an "
+                "environment property, not a DUT obligation. "
+                "Annotate it // env_property and move it to the "
+                "environment model, or declare the assumption "
+                "through the audited assumption list. Do not "
+                "simply delete it and do not modify the RTL.\n")
+    return (head + "Classification: unknown (replay did not "
+            "reproduce or criteria conflict). No model repair "
+            "round is charged; the harness retries or stops.\n")
 
 
 def stop_summary(gen: Mapping[str, Any], *, last_signature: str | None,
