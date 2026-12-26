@@ -52,7 +52,7 @@ output 占 non_cache 10% 估，上界为全 output 极端假设；以账单
   变更（scan、whitelist、lint 规则、simrun wrapper、evalset
   validate、normalize、证据包格式）只跑这一层加 B2 回归判定
   重放，不触发任何模型运行。
-- **题集构成**：38 个单元/集成测试模块；门禁逐类 fixture
+- **题集构成**：39 个单元/集成测试模块；门禁逐类 fixture
   （canonical 失败 enum 18 类）；金 TB 自检走正式 simrun
   wrapper 判定路径（12/12 金 RTL pass、72/72 变异被杀，PR #32
   后 selfcheck 已同路）；已有产物判定重放（B3e 30 次最终 RTL
