@@ -13,9 +13,30 @@ from .pipeline import (
     parse_spec_text,
 )
 
-from .loop import (classify_tb_quality,
+from .loop import (classify_tb_quality, formal_repair_prompt,
                    remap_historical_tb_quality,
                    tb_repair_prompt)
+
+from .formal import (
+    FORMAL_GRADES,
+    FormalError,
+    audit_assertion_weakening,
+    audit_assumptions,
+    build_spec_mapping,
+    extract_immediate_assertions,
+    parse_checker_annotations,
+    single_clock_checker_src,
+    spec_clauses,
+    checker_rule_hits,
+    classify_counterexample,
+    compare_formal_distributions,
+    distribution_of,
+    parse_assertions,
+    run_formal,
+    summarize_counterexample,
+    translate_body,
+    translate_checker,
+)
 
 from .envelope import (
     EnvelopeError,

@@ -438,6 +438,14 @@ def _tool_schemas() -> list[dict[str, Any]]:
                     "verdict_source": {"type": "string",
                         "enum": ["gold_tb", "human_tb", "degraded"]},
                     "verdict_tb_id": {"type": "string"},
+                    "formal": {"type": "string",
+                        "enum": ["off", "observe", "evidence"],
+                        "description": "formal evidence stage "
+                        "(default off): observe records the graded "
+                        "distribution; evidence also classifies "
+                        "reproduced counterexamples and routes "
+                        "them via classification; neither changes "
+                        "the verdict"},
                 },
                 "required": ["spec_id"],
                 "additionalProperties": False,
@@ -630,7 +638,8 @@ def bind_tools(svc: VerifTools) -> dict[str, ToolHandler]:
         "gen_gate": lambda args: svc.gen_gate(
             spec_id=args.get("spec_id", "") or "",
             verdict_source=args.get("verdict_source"),
-            verdict_tb_id=args.get("verdict_tb_id")),
+            verdict_tb_id=args.get("verdict_tb_id"),
+            formal=args.get("formal") or "off"),
         "gen_register": lambda args: svc.gen_register(
             spec_id=args.get("spec_id", "") or "",
             verdict_source=args.get("verdict_source", "") or "",

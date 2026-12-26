@@ -74,6 +74,38 @@ CODING_RULES = (
     "file set",
     "no SystemVerilog reserved words (e.g. expect) as "
     "task/function/variable identifiers",
+    # Checker rules R1-R5 (formal evidence design section 8,
+    # 2026-12-25 spike samples): deterministic failures prevented
+    # at generation, detected by checker_rule_hits in scan.
+    "checker R1: $rose/$fell on a registered output is sampled "
+    "one cycle after the event; a consequent referencing a "
+    "same-cycle combinational input must align with $past(input) "
+    "or use the |=> form",
+    "checker R2: hold assertions must update the tracking model "
+    "in the completion cycle or exempt the done cycle; a hold "
+    "model that lags one cycle false-fires on the next completion",
+    "checker R3: an assertion whose consequent constrains DUT "
+    "inputs is an environment property: annotate // env_property "
+    "and put it in the environment model, never as a DUT "
+    "obligation assertion",
+    "checker R4: no $isunknown in the checker; it is "
+    "constant-false under 2-state formal semantics and the "
+    "assertion vacuously passes -- assert a defined value after "
+    "reset instead",
+    "checker R5: immediate assertions in the tracking model go "
+    "in a single-clock always @(posedge clk) block with a "
+    "guarding condition, not in an async always_ff block",
+    "checker subset: single clock @(posedge clk), disable iff, "
+    "|-> / |=> / plain consequent, $past/$rose/$fell/$stable; "
+    "## delay chains, sequence operators and multi-clock "
+    "properties are unsupported by formal translation and are "
+    "reported per assertion, never silently dropped",
+    "no assume in checker source; assumptions come only from "
+    "the declared, audited assumption list",
+    "checker spec mapping: annotate each concurrent assertion "
+    "with // spec_ref: <clause> (semantics.<key>, constraint.<n> "
+    "or behavior.p<n>) on or above its label line; unannotated "
+    "assertions count as unmapped coverage gaps",
 )
 
 # SystemVerilog reserved words; shared with evalset (which imports
@@ -536,32 +568,70 @@ def _tb_construct_hits(code_only: str, filename: str) -> list[dict]:
     return sorted(hits, key=lambda h: (h["line"], h["construct"]))
 
 
+def _scan_problems_for(kind: str, path: Path) -> tuple[list[str], str]:
+    """Denied-construct problems for one artifact + its code-only
+    text. Shared by the scan stage and formal-observe eligibility:
+    formal tools only ever see RTL+SVA, so only those two artifacts
+    must be scan-clean before sby/Verilator touch them."""
+    problems: list[str] = []
+    text = path.read_text(encoding="utf-8", errors="replace")
+    if _WAIVER_RE.search(text):
+        problems.append(f"{path.name}: waiver lint_off/lint_save "
+                        "attempt (lint:waiver_attempt)")
+    code_only, no_comments = _strip_comments_and_strings(text)
+    deny = _COMMON_DENY + (_RTL_DENY if kind == "rtl" else _TB_DENY)
+    for pattern, label in deny:
+        # Patterns whose construct lives inside a string literal
+        # (include path, DPI import, verdict marker) must scan the
+        # comments-stripped view; code_only blanks strings and made
+        # the DPI/marker checks dead (found by F0 eligibility test).
+        haystack = (no_comments if label in (
+            "include", "DPI-C import", "verdict marker string")
+            else code_only)
+        for match in pattern.finditer(haystack):
+            if label == "include":
+                inc = match.group(1)
+                if "/" in inc or "\\" in inc or ".." in inc:
+                    problems.append(
+                        f"{path.name}: include escapes artifact "
+                        f"dir: {inc!r}")
+                continue
+            problems.append(f"{path.name}: {label}")
+            break
+    return problems, code_only
+
+
 def _scan_artifacts(root: Path, spec: Spec) -> Stage:
     problems: list[str] = []
     tb_hits: list[dict] = []
-    for kind, path in artifact_paths(root, spec).items():
+    checker_hits: list[dict] = []
+    paths = artifact_paths(root, spec)
+    for kind, path in paths.items():
         if not path.is_file():
             continue
-        text = path.read_text(encoding="utf-8", errors="replace")
-        if _WAIVER_RE.search(text):
-            problems.append(f"{path.name}: waiver lint_off/lint_save "
-                            "attempt (lint:waiver_attempt)")
-        code_only, no_comments = _strip_comments_and_strings(text)
-        deny = _COMMON_DENY + (_RTL_DENY if kind == "rtl" else _TB_DENY)
-        for pattern, label in deny:
-            haystack = no_comments if label == "include" else code_only
-            for match in pattern.finditer(haystack):
-                if label == "include":
-                    inc = match.group(1)
-                    if "/" in inc or "\\" in inc or ".." in inc:
-                        problems.append(
-                            f"{path.name}: include escapes artifact "
-                            f"dir: {inc!r}")
-                    continue
-                problems.append(f"{path.name}: {label}")
-                break
+        found, code_only = _scan_problems_for(kind, path)
+        problems.extend(found)
         if kind == "tb":
             tb_hits.extend(_tb_construct_hits(code_only, path.name))
+        if kind == "assert":
+            # F1: R1-R5 hits are scan evidence (non-failing, so
+            # existing verdicts do not change); an undeclared
+            # assume is the one hard intercept (design 4.3 --
+            # assume is the formal cheating surface).
+            from .formal import checker_rule_hits
+            rtl_text = (paths["rtl"].read_text(
+                encoding="utf-8", errors="replace")
+                if paths["rtl"].is_file() else None)
+            checker_hits = checker_rule_hits(
+                path.read_text(encoding="utf-8", errors="replace"),
+                rtl_text)
+            for hit in checker_hits:
+                if hit["rule"] == "assume":
+                    problems.append(
+                        f"{path.name}:{hit['line']}: undeclared "
+                        "assume in checker source "
+                        "(formal:assume_not_declared); assumptions "
+                        "come only from the declared list")
     for hit in tb_hits:
         problems.append(
             f"{hit['file']}:{hit['line']}: TB construct "
@@ -569,12 +639,17 @@ def _scan_artifacts(root: Path, spec: Spec) -> Stage:
             f"(tb_compile:{hit['construct']}); "
             f"{hit['alternative']}")
     if problems:
-        data = ({"evidence": {"type": "tb_construct_blacklist",
-                              "hits": tb_hits[:20]}}
-                if tb_hits else {})
+        data: dict[str, Any] = {}
+        if tb_hits:
+            data["evidence"] = {"type": "tb_construct_blacklist",
+                                "hits": tb_hits[:20]}
+        if checker_hits:
+            data["checker_rule_hits"] = checker_hits[:20]
         return Stage("scan", "fail", "; ".join(sorted(set(problems))),
                      data)
-    return Stage("scan", "pass", "no denied constructs")
+    return Stage("scan", "pass", "no denied constructs",
+                 {"checker_rule_hits": checker_hits[:20]}
+                 if checker_hits else {})
 
 
 def _run_tool(cmd: list[str], *, cwd: Path, timeout_s: float,
@@ -1123,28 +1198,158 @@ def _write_registry(root: Path, spec: Spec, verdict_tb_id: str,
     return registry
 
 
+# Formal evidence F0 observe (formal-evidence-integration-design.md):
+# the formal stage records a graded distribution only. It is
+# explicitly non-blocking -- its stage status is "observe", never
+# pass/fail/error, so _gate_record and classify_gate cannot let it
+# change status / counts_as_pass / signature / classification.
+NON_BLOCKING_STAGES = frozenset({"formal"})
+
+
+_FORMAL_CLASS_TO_FAILURE = {
+    "rtl_suspect": "formal:rtl_suspect",
+    "checker_suspect": "formal:checker_suspect",
+    "env_assumption_missing": "formal:env_assumption",
+    "unknown": "formal:unknown",
+}
+
+
+def _formal_stage(root: Path, spec: Spec, *,
+                  per_assertion_timeout_s: float,
+                  budget_s: float, mode: str = "observe",
+                  gold_rtl_path: Path | None = None,
+                  ) -> tuple[Stage, dict[str, Any]]:
+    from .formal import run_formal
+    paths = artifact_paths(root, spec)
+    block = run_formal(
+        spec_id=spec.spec_id, rtl_path=paths["rtl"],
+        sva_path=paths["assert"], spec_path=spec.path,
+        work_dir=root / "data" / "gen" / "formal" / spec.spec_id,
+        mode=mode,
+        per_assertion_timeout_s=per_assertion_timeout_s,
+        budget_s=budget_s, trace_ref_base=root,
+        gold_rtl_path=gold_rtl_path)
+    dist = block["distribution"]
+    detail = (f"formal {mode} ({block['status']}): "
+              + ", ".join(f"{g}={dist[g]}" for g in dist if dist[g])
+              + "; evidence only, not a verdict")
+    data: dict[str, Any] = {"distribution": dist,
+                            "formal_status": block["status"]}
+    if mode == "evidence":
+        # F1 routing surface: classify_gate expands these into
+        # per-assertion diagnostics. Stage status stays
+        # non-blocking ("evidence", never fail/error), so gate
+        # status/counts_as_pass/signature do not change; only
+        # classification route gains the formal diagnostics.
+        data["formal_diagnostics"] = [
+            {"failure_class": _FORMAL_CLASS_TO_FAILURE.get(
+                a.get("classification"), "formal:unknown"),
+             "assertion_id": a.get("id"),
+             "classification": a.get("classification"),
+             "classification_basis": a.get("classification_basis"),
+             "trace_ref": a.get("trace_ref"),
+             "replay": a.get("replay"),
+             "evidence_summary": a.get("evidence_summary")}
+            for a in block.get("assertions") or []
+            if a.get("grade") == "counterexample"]
+    return Stage("formal", mode, detail, data), block
+
+
+def _formal_eligible(root: Path, spec: Spec) -> str | None:
+    """None if formal tools may see RTL+SVA, else the reason not.
+
+    Formal depends on RTL+SVA only, not the TB -- and the archived
+    sentinel cases where it matters most (packet/crc) stop at scan
+    on TB constructs, before synth. Observe therefore also runs at
+    early gate failures, but only when RTL and SVA themselves are
+    present and scan-clean: a denied construct there (DPI, bind,
+    include escape, waiver) must never reach sby/Verilator."""
+    paths = artifact_paths(root, spec)
+    for kind in ("rtl", "assert"):
+        if not paths[kind].is_file():
+            return f"missing {kind} artifact {paths[kind].name}"
+        problems, _ = _scan_problems_for(kind, paths[kind])
+        if problems:
+            return (f"{kind} artifact not scan-clean: "
+                    + "; ".join(sorted(set(problems))))
+    return None
+
+
 def gen_gate(root: Path, spec_id: str, *, verdict_source: str | None = None,
              verdict_tb_id: str | None = None,
-             timeout_s: float = 60.0) -> dict[str, Any]:
-    """Run the B1 gate chain; sim verdict only with a verdict source."""
+             timeout_s: float = 60.0,
+             formal: str = "off",
+             formal_per_assertion_timeout_s: float = 180.0,
+             formal_budget_s: float = 600.0,
+             formal_gold_rtl_path: Path | None = None,
+             ) -> dict[str, Any]:
+    """Run the B1 gate chain; sim verdict only with a verdict source.
+
+    formal="observe" (F0) inserts the non-blocking formal evidence
+    stage after synth, before tb_compile (formal depends on
+    RTL+SVA only, not the TB), and adds the graded formal block to
+    the record. At an earlier gate failure it still runs -- that is
+    where the evidence matters -- provided RTL+SVA are present and
+    scan-clean (_formal_eligible). Default "off" keeps the B0
+    baseline record shape except formal=None. formal="evidence"
+    (F1) additionally classifies reproduced counterexamples and
+    routes them via classification; gate status/counts_as_pass
+    still do not change. formal_gold_rtl_path is eval-only
+    (gold same-trigger classification), never exposed via MCP.
+    """
+    if formal not in ("off", "observe", "evidence"):
+        raise GenError(f"formal must be 'off', 'observe' or "
+                       f"'evidence', got {formal!r}")
     spec = load_spec(root, spec_id)
+    formal_block: dict[str, Any] | None = None
+    if formal in ("observe", "evidence"):
+        formal_block = {"schema_version": 1, "mode": formal,
+                        "status": "not_run",
+                        "reason": "gate chain stopped at whitelist"}
     stages: list[Stage] = [normalize_artifacts(root, spec)]
-    for stage in (_check_whitelist(root, spec),
-                  _scan_artifacts(root, spec)):
-        stages.append(stage)
-        if stage.status != "pass":
-            return _gate_record(spec, stages)
-    for fn in (_interface_stage, _lint_stage, _synth_stage,
-               _tb_compile_stage):
+
+    def run_formal_once() -> None:
+        nonlocal formal_block
+        if formal not in ("observe", "evidence") or any(
+                s.name == "formal" for s in stages):
+            return
+        reason = _formal_eligible(root, spec)
+        if reason is not None:
+            formal_block = {"schema_version": 1, "mode": formal,
+                            "status": "not_run", "reason": reason}
+            return
+        stage, formal_block = _formal_stage(
+            root, spec,
+            per_assertion_timeout_s=formal_per_assertion_timeout_s,
+            budget_s=formal_budget_s, mode=formal,
+            gold_rtl_path=formal_gold_rtl_path)
+        stages.append(stage)  # non-blocking: never short-circuits
+
+    stage = _check_whitelist(root, spec)
+    stages.append(stage)
+    if stage.status != "pass":
+        return _gate_record(spec, stages, formal_block)
+    stage = _scan_artifacts(root, spec)
+    stages.append(stage)
+    if stage.status != "pass":
+        run_formal_once()
+        return _gate_record(spec, stages, formal_block)
+    for fn in (_interface_stage, _lint_stage, _synth_stage):
         stage = fn(root, spec, timeout_s)
         stages.append(stage)
         if stage.status != "pass":
-            return _gate_record(spec, stages)
+            run_formal_once()
+            return _gate_record(spec, stages, formal_block)
+    run_formal_once()
+    stage = _tb_compile_stage(root, spec, timeout_s)
+    stages.append(stage)
+    if stage.status != "pass":
+        return _gate_record(spec, stages, formal_block)
     if verdict_source is None and verdict_tb_id is None:
         stages.append(Stage("sim", "skipped",
                             "no verdict_source supplied; static gate "
                             "only, not a pass verdict"))
-        return _gate_record(spec, stages)
+        return _gate_record(spec, stages, formal_block)
     entry = _validate_verdict(root, spec, verdict_source or "",
                               verdict_tb_id or "")
     registry = _write_registry(root, spec, verdict_tb_id or "", entry)
@@ -1164,10 +1369,12 @@ def gen_gate(root: Path, spec_id: str, *, verdict_source: str | None = None,
                          "counts_as_pass": bool(
                              result.status == "pass"
                              and verdict_source != "degraded")}))
-    return _gate_record(spec, stages)
+    return _gate_record(spec, stages, formal_block)
 
 
-def _gate_record(spec: Spec, stages: list[Stage]) -> dict[str, Any]:
+def _gate_record(spec: Spec, stages: list[Stage],
+                 formal_block: dict[str, Any] | None = None
+                 ) -> dict[str, Any]:
     failed = next((s for s in stages if s.status == "fail"), None)
     errored = next((s for s in stages if s.status == "error"), None)
     sim = next((s for s in stages if s.name == "sim"), None)
@@ -1187,6 +1394,9 @@ def _gate_record(spec: Spec, stages: list[Stage]) -> dict[str, Any]:
     record = {"spec_id": spec.spec_id, "module": spec.module,
             "status": status, "stages": _stage_record(stages),
             "signature": signature,
+            # F0: graded formal evidence block, or None when off.
+            # Never an input to status/counts_as_pass/classification.
+            "formal": formal_block,
             "counts_as_pass": bool(status == "pass" and sim
                                    and sim.data.get("counts_as_pass"))}
     from .loop import classify_gate
