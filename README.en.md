@@ -28,6 +28,8 @@ The generation flow also has multi-step collaboration: dispatch and receipt, fai
 
 On persistent sessions: the repository now has deterministic constraints for generation tasks, and a local Claude Code runtime. Constraints default to off, or to recording without blocking. Repository checks use only prewritten cases and do not call a model. The formal ablation and form-comparison runs have not started. Real harness, MCP, and GPU dispatch wiring has not been verified. This cannot be treated as a tested capability, and it is not on-site acceptance on the R&D network. Details: [docs/persistent-session-formal-run-test-plan.md](docs/persistent-session-formal-run-test-plan.md), [docs/persistent-session-a0-ablation-preregistration.md](docs/persistent-session-a0-ablation-preregistration.md), [docs/persistent-session-c2-form-compare-preregistration.md](docs/persistent-session-c2-form-compare-preregistration.md), [tools/claude-code-persistent/README.md](tools/claude-code-persistent/README.md).
 
+On OpenCode ACP: a separate stdio JSON-RPC adapter opens named persistent sessions, logs turns plus token/cache metrics, and can attach the `verif-assistant` MCP over stdio or a loopback HTTP wrapper. Repository checks use only a mock ACP server. They do not start real OpenCode, and they are not on-site MCP/GPU wiring. Details: [tools/opencode-acp-persistent/README.md](tools/opencode-acp-persistent/README.md).
+
 On-site work on the R&D network is not finished: offline deploy, and official 4.2 on a company module; C2 calibration on real VCS/Verdi text logs; and a rerun of the three OpenTitan I2C questions (4.1) on local `qwen4-35b-A3B`. Deploy and acceptance criteria: [docs/offline-deploy.md](docs/offline-deploy.md).
 
 ## Documentation
@@ -40,6 +42,7 @@ On-site work on the R&D network is not finished: offline deploy, and official 4.
 - [docs/dsh-deploy.md](docs/dsh-deploy.md): DeepSeek Harness install and MCP wiring
 - [docs/mcp.md](docs/mcp.md): MCP service, tool list, and notes
 - [tools/claude-code-persistent/README.md](tools/claude-code-persistent/README.md): local Claude Code persistent-session runtime notes
+- [tools/opencode-acp-persistent/README.md](tools/opencode-acp-persistent/README.md): OpenCode ACP persistent-session adapter notes
 - [docs/ci.md](docs/ci.md): CI dependencies, test list, and local verification
 - [.agents/skills/verif-assistant/SKILL.md](.agents/skills/verif-assistant/SKILL.md): packing and answering rules for the model
 

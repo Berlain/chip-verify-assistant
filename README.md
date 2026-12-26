@@ -28,6 +28,8 @@
 
 持久会话这边：仓库里已经加上生成任务用的确定性约束，以及一份本地 Claude Code 运行环境。约束默认关闭，或者只记录、不拦截。仓库检查只用预先写好的用例，没有调用模型。消融和形态对照的正式跑还没开始。真实的 harness、MCP 和 GPU 派单接线还没验证。这不能当成已经测过的能力，也不能当成研发网现场验收。细节见 [docs/persistent-session-formal-run-test-plan.md](docs/persistent-session-formal-run-test-plan.md)、[docs/persistent-session-a0-ablation-preregistration.md](docs/persistent-session-a0-ablation-preregistration.md)、[docs/persistent-session-c2-form-compare-preregistration.md](docs/persistent-session-c2-form-compare-preregistration.md)、[tools/claude-code-persistent/README.md](tools/claude-code-persistent/README.md)。
 
+OpenCode ACP 这边：另有一份 stdio JSON-RPC 适配器，用来开命名持久会话、记回合和 token/cache 计量，并可选挂上 `verif-assistant` MCP（stdio 或本机 HTTP 包装）。仓库检查只用 mock ACP 服务，没有启动真实 OpenCode，也没有做现场 MCP/GPU 接线。细节见 [tools/opencode-acp-persistent/README.md](tools/opencode-acp-persistent/README.md)。
+
 研发网现场还没做完：离线部署，以及公司模块上的正式 4.2；真实 VCS/Verdi 文本日志上的 C2 校准；OpenTitan I2C 三题（4.1）在本地 `qwen4-35b-A3B` 上重跑。部署与验收口径见 [docs/offline-deploy.md](docs/offline-deploy.md)。
 
 ## 文档
@@ -40,6 +42,7 @@
 - [docs/dsh-deploy.md](docs/dsh-deploy.md)：DeepSeek Harness 安装与 MCP 接线
 - [docs/mcp.md](docs/mcp.md)：MCP 服务、工具列表和注意事项
 - [tools/claude-code-persistent/README.md](tools/claude-code-persistent/README.md)：本地 Claude Code 持久会话运行说明
+- [tools/opencode-acp-persistent/README.md](tools/opencode-acp-persistent/README.md)：OpenCode ACP 持久会话适配器说明
 - [docs/ci.md](docs/ci.md)：CI 依赖、测试列表和本地验证
 - [.agents/skills/verif-assistant/SKILL.md](.agents/skills/verif-assistant/SKILL.md)：给模型的打包与作答纪律
 
