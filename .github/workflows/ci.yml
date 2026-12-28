@@ -36,6 +36,7 @@ jobs:
           tests.test_budget_tiers
           tests.test_dsh_ndjson_bridge
           tests.test_failure_class
+          tests.test_opencode_acp_adapter
           tests.test_gen_evalset
           tests.test_gen_loop
           tests.test_gen_pipeline
